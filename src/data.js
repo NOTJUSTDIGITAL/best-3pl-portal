@@ -419,3 +419,19 @@ export function applyTheme(t = getTheme()) {
   document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute("content", dark ? "#000000" : "#F2F2F7"));
 }
 export function setTheme(t) { remember("theme", t); applyTheme(t); }
+
+/* ---- live updates -----------------------------------------------------------
+   New messages and notifications arrive the moment they're saved. The database
+   only sends a login the rows it is allowed to read. If live updates aren't
+   switched on yet, nothing breaks: the regular refresh still picks things up. */
+export function subscribeLive(userId, { onMessage, onNotification }) {
+  let ch;
+  try {
+    ch = sb.channel("live-" + userId)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (p) => { try { onMessage?.(messageFromRow(p.new)); } catch {} })
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications", filter: "user_id=eq." + userId }, () => { try { onNotification?.(); } catch {} })
+      .subscribe();
+  } catch { return () => {}; }
+  return () => { try { sb.removeChannel(ch); } catch {} };
+}
+export const addMessage = (list, m) => (list.some((x) => x.id === m.id) ? list : [...list, m]);

@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { LOGO } from "./logo.js";
 import {
-  sb, apiPost, fetchClientData, flushEmails, blankJob, normalizeJob, SECTIONS, isOpen, isRequest, STATUS,
+  sb, apiPost, fetchClientData, flushEmails, subscribeLive, addMessage, blankJob, normalizeJob, SECTIONS, isOpen, isRequest, STATUS,
   fmtDate, fmtShort, money, today, clientLabel,
 } from "./data.js";
 import { useRoute, go, Gate, PageHead, Empty, Field, StatusBadge, ServiceChips, Seg } from "./ui.jsx";
@@ -85,6 +85,11 @@ export function ClientApp({ me, setMe, signOut }) {
     window.addEventListener("focus", tick);
     return () => { clearInterval(timer); window.removeEventListener("focus", tick); };
   }, [refresh]);
+
+  useEffect(() => subscribeLive(me.id, {
+    onMessage: (m) => setD((prev) => (prev ? { ...prev, messages: addMessage(prev.messages, m) } : prev)),
+    onNotification: refresh,
+  }), [me.id, refresh]);
 
   const [p0, p1] = route;
   const unread = d ? d.notifications.filter((n) => !n.read_at).length : 0;
@@ -281,7 +286,7 @@ function OrderDetail({ ctx, job }) {
 
         <div className="card">
           <div className="card-h"><div><h2>Messages</h2><div className="sub">Ask the team about this job</div></div></div>
-          <Thread messages={messages} clientId={company.id} jobId={job.id} onSent={ctx.refresh} emptyText="No messages on this job yet." />
+          <Thread messages={messages} clientId={company.id} jobId={job.id} clientName={company.businessName} onSent={ctx.refresh} emptyText="No messages on this job yet." />
         </div>
       </div>
       {alerting && <DeliveryModal clientId={company.id} jobs={jobs} defaultJobId={job.id} onClose={() => setAlerting(false)} onSaved={ctx.refresh} />}
@@ -360,7 +365,7 @@ function Messages({ ctx }) {
   return (
     <div style={{ maxWidth: 720 }}>
       <PageHead title="Messages" sub="Your conversation with the Best 3PL team." />
-      <div className="card"><Thread messages={ctx.messages} clientId={ctx.company.id} onSent={ctx.refresh} emptyText="No messages yet. Say hello, or ask a question." /></div>
+      <div className="card"><Thread messages={ctx.messages} clientId={ctx.company.id} clientName={ctx.company.businessName} onSent={ctx.refresh} emptyText="No messages yet. Say hello, or ask a question." /></div>
     </div>
   );
 }

@@ -372,6 +372,7 @@ textarea.input{min-height:84px;resize:vertical;line-height:1.45}
 .msg{max-width:82%;align-self:flex-start;display:flex;flex-direction:column;gap:2px}
 .msg .b{background:var(--fill);border-radius:18px;border-bottom-left-radius:6px;padding:8px 13px;font-size:15px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere}
 .msg .m{font-size:11.5px;color:var(--muted);padding:0 6px}
+.msg .m b{color:var(--ink);font-weight:600}
 .msg.me{align-self:flex-end;align-items:flex-end}
 .msg.me .b{background:var(--brand);color:var(--on-brand);border-radius:18px;border-bottom-right-radius:6px}
 .composer{display:flex;gap:8px;align-items:flex-end;margin-top:12px}

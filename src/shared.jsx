@@ -139,7 +139,7 @@ function FreightBlock({ freight, hideCosts }) {
 }
 
 /* ---- a conversation between the client and the team -------------------------- */
-export function Thread({ messages, clientId, jobId = null, meIsTeam, onSent, emptyText }) {
+export function Thread({ messages, clientId, jobId = null, meIsTeam, onSent, emptyText, clientName }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -166,7 +166,7 @@ export function Thread({ messages, clientId, jobId = null, meIsTeam, onSent, emp
             return (
               <div key={m.id} className={"msg" + (mine ? " me" : "")}>
                 <div className="b">{m.body}</div>
-                <div className="m">{m.fromTeam && !meIsTeam ? "Best 3PL" : m.senderName}{!jobId && m.jobId && " · on a job"} · {fmtWhen(m.createdAt)}</div>
+                <div className="m"><b>{m.senderName || (m.fromTeam ? "Team" : "Customer")}</b> | {m.fromTeam ? "Best 3PL" : (clientName || "Customer")}{!jobId && m.jobId && " · on a job"} · {fmtWhen(m.createdAt)}</div>
               </div>
             );
           })}

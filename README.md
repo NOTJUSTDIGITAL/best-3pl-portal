@@ -36,6 +36,7 @@ return their own rows with internal notes and (by default) costs removed.
    invoice-file folder, and a fix for deleting logins. Safe to run more than once.
 3. `supabase/update-client-portal.sql` — client access rules, job requests and statuses,
    deliveries, messages, notifications and sign-up links. Safe to run more than once.
+4. `supabase/update-realtime.sql` — lets new messages and notifications arrive live.
 
 ### Netlify environment variables
 

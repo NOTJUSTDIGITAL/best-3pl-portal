@@ -13,7 +13,7 @@ import {
   sb, initBackend, apiPost, fetchAll, importLegacy, clientToRow, jobToRow, jobFromRow, invoiceFromRow,
   newId, today, ymd, fmtDate, fmtShort, money, num, n0, fmtNum, PREP_LABEL, PREP_SHORT, SERVICE_NAMES,
   newTruck, freightTrucks, freightTotals, normalizeJob, blankJob, jobServices, jobUnits, jobPallets,
-  clientLabel, buildEmail, mailtoLink, exportCSV, remember, recall, STATUS, isOpen, isRequest, flushEmails, applyTheme, fmtWhen,
+  clientLabel, buildEmail, mailtoLink, exportCSV, remember, recall, STATUS, isOpen, isRequest, flushEmails, applyTheme, fmtWhen, subscribeLive, addMessage,
 } from "./data.js";
 import { ServiceFields, ServiceDetail, Thread, NotificationsList, AppearancePicker, DeliveryModal, PasswordForm, deliveryLine } from "./shared.jsx";
 import { ClientApp, SignUp } from "./client.jsx";
@@ -105,6 +105,12 @@ export default function App() {
     window.addEventListener("focus", tick);
     return () => { clearInterval(timer); window.removeEventListener("focus", tick); };
   }, [canWork, refresh]);
+
+  /* live: messages appear as they're sent; a notification means something changed */
+  useEffect(() => {
+    if (!canWork || !me?.id) return;
+    return subscribeLive(me.id, { onMessage: (m) => setMessages((prev) => addMessage(prev, m)), onNotification: refresh });
+  }, [canWork, me?.id, refresh]);
 
   const signOut = () => sb.auth.signOut();
   const who = useCallback((id) => {
@@ -746,7 +752,7 @@ function JobDetail({ ctx, job }) {
           {portalReady && (
             <div className="card">
               <div className="card-h"><div><h2>Conversation with the customer</h2><div className="sub">{portalUsers.length ? "The customer sees these messages on their order." : "This client has no portal login yet."}</div></div></div>
-              {portalUsers.length ? <Thread messages={messages} clientId={job.clientId} jobId={job.id} meIsTeam onSent={ctx.refresh} emptyText="No messages on this job yet." />
+              {portalUsers.length ? <Thread messages={messages} clientId={job.clientId} jobId={job.id} meIsTeam clientName={cname} onSent={ctx.refresh} emptyText="No messages on this job yet." />
                 : <a href={`#/clients/${job.clientId}`} className="link">Invite them from their client profile</a>}
             </div>
           )}
@@ -1231,7 +1237,7 @@ function ClientDetail({ ctx, client }) {
         {isAdmin && <a href={null} className={tab === "invoices" ? "on" : ""} onClick={() => setTab("invoices")} style={{ cursor: "pointer" }}>Invoices <span className="count">{myInv.length}</span></a>}
         {ctx.portalReady && portalUsers.length > 0 && <a href={null} className={tab === "messages" ? "on" : ""} onClick={() => setTab("messages")} style={{ cursor: "pointer" }}>Messages <span className="count">{ctx.messages.filter((m) => m.clientId === client.id).length}</span></a>}
       </div>
-      {tab === "messages" && <div className="card" style={{ maxWidth: 720 }}><Thread messages={ctx.messages} clientId={client.id} meIsTeam onSent={ctx.refresh} emptyText="No messages with this client yet." /></div>}
+      {tab === "messages" && <div className="card" style={{ maxWidth: 720 }}><Thread messages={ctx.messages} clientId={client.id} meIsTeam clientName={clientLabel(client)} onSent={ctx.refresh} emptyText="No messages with this client yet." /></div>}
 
       {tab === "jobs" && (
         <>
