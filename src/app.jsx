@@ -464,6 +464,8 @@ function Dashboard({ ctx, toBill, newToBill }) {
         sub={new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
       />
 
+      {!me.full_name && <NamePrompt ctx={ctx} />}
+
       {jobs.some(isRequest) && (
         <div className="card accent">
           <div className="card-h" style={{ marginBottom: 0 }}>
@@ -565,6 +567,29 @@ function Dashboard({ ctx, toBill, newToBill }) {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+function NamePrompt({ ctx }) {
+  const { me, setMe } = ctx;
+  const [name, setName] = useState("");
+  const [err, setErr] = useState("");
+  const save = async () => {
+    const v = name.trim();
+    if (!v) return;
+    const { data, error } = await sb.from("profiles").update({ full_name: v }).eq("id", me.id).select("id");
+    if (error || !data?.length) { setErr("Couldn't save" + (error?.message ? " — " + error.message : ".")); return; }
+    setMe({ ...me, full_name: v }); ctx.refresh();
+  };
+  return (
+    <div className="card accent">
+      <div className="card-h" style={{ marginBottom: 10 }}><div><h2>Add your display name</h2><div className="sub">Right now you show up as {me.email}. Your name appears on jobs and in messages to customers.</div></div></div>
+      <div className="row">
+        <input className="input" style={{ maxWidth: 280 }} value={name} maxLength={80} onChange={(e) => { setName(e.target.value); setErr(""); }} onKeyDown={(e) => e.key === "Enter" && save()} placeholder="e.g. Dom" aria-label="Display name" />
+        <button className="btn primary" disabled={!name.trim()} onClick={save}>Save Name</button>
+      </div>
+      {err && <div className="note red" style={{ marginTop: 10 }}>{err}</div>}
     </div>
   );
 }
@@ -1559,15 +1584,15 @@ function AccountSettings({ ctx }) {
   const [msg, setMsg] = useState("");
   const [pwDone, setPwDone] = useState(false);
   const saveName = async () => {
-    const { error } = await sb.from("profiles").update({ full_name: name.trim() }).eq("id", me.id).select("id").single();
-    if (error) { setMsg("Couldn't save — " + error.message); return; }
+    const { data, error } = await sb.from("profiles").update({ full_name: name.trim() }).eq("id", me.id).select("id");
+    if (error || !data?.length) { setMsg("Couldn't save" + (error?.message ? " — " + error.message : ". Reload the page and try again.")); return; }
     setMe({ ...me, full_name: name.trim() }); setMsg("Saved."); ctx.refresh();
   };
   return (
     <div className="grid g2" style={{ alignItems: "start" }}>
       <div className="card stack" style={{ gap: 12 }}>
         <div className="card-h" style={{ margin: 0 }}><h2>Profile</h2></div>
-        <Field label="Your name" hint="Shown on jobs you log and complete."><input className="input" value={name} onChange={(e) => { setName(e.target.value); setMsg(""); }} /></Field>
+        <Field label="Display name" hint="Shown on jobs, in messages to customers and in notifications."><input className="input" value={name} onChange={(e) => { setName(e.target.value); setMsg(""); }} /></Field>
         <Field label="Email (sign-in)"><input className="input" value={me.email} disabled /></Field>
         <div className="row"><button className="btn primary" disabled={name.trim() === (me.full_name || "")} onClick={saveName}>Save name</button>{msg && <span className="small muted">{msg}</span>}</div>
         <div className="small muted">Access level: <b>{me.role === "admin" ? "Admin" : "Staff"}</b></div>
@@ -1712,6 +1737,7 @@ function Team({ ctx }) {
   const { me, team, refresh, jobs } = ctx;
   const [adding, setAdding] = useState(false);
   const [resetting, setResetting] = useState(null);
+  const [renaming, setRenaming] = useState(null);
   const [handoff, setHandoff] = useState(null);
   const [err, setErr] = useState("");
   const people = team.filter((p) => p.role !== "client" && !p.client_id).sort((a, b) => (a.role === b.role ? (a.full_name || a.email).localeCompare(b.full_name || b.email) : a.role === "admin" ? -1 : 1));
@@ -1738,7 +1764,7 @@ function Team({ ctx }) {
           <tbody>
             {people.map((p) => (
               <tr key={p.id}>
-                <td><div className="strong">{p.full_name || p.email}{p.id === me.id && <span className="muted" style={{ fontWeight: 500 }}> · you</span>}</div><div className="small muted">{p.email}{p.must_change_password ? " · hasn't set their own password yet" : ""}</div></td>
+                <td><div className="strong">{p.full_name || <span className="muted">No name yet</span>}{p.id === me.id && <span className="muted" style={{ fontWeight: 500 }}> · you</span>} <button className="link" style={{ marginLeft: 6 }} onClick={() => setRenaming(p)}><Pencil size={12} /> {p.full_name ? "Rename" : "Add name"}</button></div><div className="small muted">{p.email}{p.must_change_password ? " · hasn't set their own password yet" : ""}</div></td>
                 <td className="r num" data-l="Jobs logged this month">{logged(p.id)}</td>
                 <td>
                   <select className="input" value={p.role} disabled={p.id === me.id} title={p.id === me.id ? "You can't change your own access" : "Access level"} onChange={(e) => setRole(p, e.target.value)} style={{ width: 130, padding: "7px 9px" }}>
@@ -1751,6 +1777,7 @@ function Team({ ctx }) {
           </tbody>
         </table>
       </div></div>
+      {renaming && <RenameModal person={renaming} onClose={() => setRenaming(null)} onSaved={(name) => { if (renaming.id === me.id) ctx.setMe({ ...me, full_name: name }); setRenaming(null); refresh(); }} />}
       {adding && <AddMember onClose={() => setAdding(false)} onAdded={(h) => { setAdding(false); setHandoff(h); refresh(); }} />}
       {resetting && <ResetPassword person={resetting} onClose={() => setResetting(null)} onReset={(h) => { setResetting(null); setHandoff(h); refresh(); }} />}
       {handoff && (
@@ -1761,6 +1788,34 @@ function Team({ ctx }) {
         </Modal>
       )}
     </div>
+  );
+}
+
+function RenameModal({ person, onClose, onSaved }) {
+  const [name, setName] = useState(person.full_name || "");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const save = async () => {
+    const v = name.trim();
+    if (!v || busy) return;
+    setBusy(true); setErr("");
+    const { data, error } = await sb.from("profiles").update({ full_name: v }).eq("id", person.id).select("id");
+    setBusy(false);
+    if (error || !data?.length) { setErr("Couldn't save the name" + (error?.message ? " — " + error.message : ". Only an admin can rename someone else.")); return; }
+    onSaved(v);
+  };
+  return (
+    <Modal onClose={onClose} title="Display name">
+      <div className="small muted">{person.email}</div>
+      <Field label="Name" hint="Shown on jobs, in messages to customers (for example “Billy | Best 3PL”) and in notifications.">
+        <input className="input" autoFocus value={name} maxLength={80} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save()} placeholder="e.g. Billy" />
+      </Field>
+      {err && <div className="note red">{err}</div>}
+      <div className="row" style={{ justifyContent: "flex-end" }}>
+        <button className="btn ghost" onClick={onClose}>Cancel</button>
+        <button className="btn primary" disabled={!name.trim() || busy} onClick={save}>{busy ? "Saving…" : "Save Name"}</button>
+      </div>
+    </Modal>
   );
 }
 
