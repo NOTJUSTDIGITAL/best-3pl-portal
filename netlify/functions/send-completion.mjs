@@ -1,7 +1,19 @@
 // Emails billing when a job is completed. Only signed-in staff can trigger it,
-// and the recipient is decided here on the server, never by the browser.
+// and the recipient is decided here on the server, never by the browser:
+// Settings -> Company & email in the portal, or else BILLING_EMAIL in Netlify.
 import { Resend } from "resend";
-import { json, whoIsCalling } from "../lib/auth.mjs";
+import { json, env, adminClient, whoIsCalling } from "../lib/auth.mjs";
+
+async function recipients() {
+  if (env.secret()) {
+    try {
+      const { data } = await adminClient().from("settings").select("billing_emails").eq("id", 1).maybeSingle();
+      const list = String(data?.billing_emails || "").split(",").map((s) => s.trim()).filter(Boolean);
+      if (list.length) return list;
+    } catch {}
+  }
+  return String(process.env.BILLING_EMAIL || "").split(",").map((s) => s.trim()).filter(Boolean);
+}
 
 export default async (req) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -17,8 +29,8 @@ export default async (req) => {
   let payload;
   try { payload = await req.json(); } catch { return json({ error: "Bad request." }, 400); }
 
-  const to = (process.env.BILLING_EMAIL || "Dom@usawholesalesupplies.com")
-    .split(",").map((s) => s.trim()).filter(Boolean);
+  const to = await recipients();
+  if (!to.length) return json({ error: "No billing email is set. Add one in Settings → Company & email." }, 500);
 
   const resend = new Resend(process.env.RESEND_API_KEY);
   try {
