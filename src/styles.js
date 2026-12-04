@@ -403,4 +403,35 @@ textarea.input{min-height:84px;resize:vertical;line-height:1.45}
   .chat{max-height:none}
 }
 @media (prefers-reduced-transparency: reduce){ .client-top{background:var(--card);-webkit-backdrop-filter:none;backdrop-filter:none} }
+
+/* ---- delight: ident, success tick, small motion ---- */
+.intro{position:fixed;inset:0;z-index:100;background:#050506;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:opacity .45s}
+.intro.out{opacity:0;pointer-events:none}
+.intro video{width:min(100vw,100vh);height:min(100vw,100vh);max-width:760px;max-height:760px;object-fit:contain;display:block}
+.success-pop{position:fixed;left:50%;top:38%;z-index:95;transform:translate(-50%,-50%);background:var(--glass);-webkit-backdrop-filter:saturate(180%) blur(24px);backdrop-filter:saturate(180%) blur(24px);border:1px solid var(--line2);border-radius:26px;padding:22px 30px 18px;display:flex;flex-direction:column;align-items:center;gap:10px;box-shadow:var(--shadow-pop);font-weight:600;font-size:17px;letter-spacing:-.2px;animation:pop .35s var(--ease);transition:opacity .35s, transform .35s;pointer-events:none;text-align:center;max-width:86vw}
+.success-pop.out{opacity:0;transform:translate(-50%,-56%) scale(.96)}
+.success-pop svg{width:58px;height:58px;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.success-pop circle{stroke:#34C759;stroke-width:3.5;stroke-dasharray:145;stroke-dashoffset:145;animation:draw .5s .05s var(--ease) forwards}
+.success-pop path{stroke:#34C759;stroke-width:4.5;stroke-dasharray:40;stroke-dashoffset:40;animation:draw .35s .4s var(--ease) forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+@keyframes badge-pop{0%{transform:scale(.4)}60%{transform:scale(1.25)}100%{transform:scale(1)}}
+@keyframes wiggle{0%,100%{transform:rotate(0)}25%{transform:rotate(-14deg)}75%{transform:rotate(12deg)}}
+@keyframes nudge{0%{transform:scale(.8) translateY(3px)}60%{transform:scale(1.14)}100%{transform:none}}
+@keyframes breathe{0%,100%{opacity:1}50%{opacity:.45}}
+.count{animation:badge-pop .45s var(--ease)}
+.bell:has(.count) svg{animation:wiggle .6s .3s var(--ease) 2;transform-origin:50% 10%}
+.tabbar a.on svg{animation:nudge .35s var(--ease)}
+.badge.amber svg{animation:breathe 2.2s ease-in-out infinite}
+.rows>.rowlink,.tbl tbody tr,.stack>.card,.grid>.stat,.grid>.card{animation:rise .4s var(--ease) both}
+.rows>.rowlink:nth-child(2),.tbl tbody tr:nth-child(2),.stack>.card:nth-child(2),.grid>.stat:nth-child(2){animation-delay:.04s}
+.rows>.rowlink:nth-child(3),.tbl tbody tr:nth-child(3),.stack>.card:nth-child(3),.grid>.stat:nth-child(3){animation-delay:.08s}
+.rows>.rowlink:nth-child(4),.tbl tbody tr:nth-child(4),.stack>.card:nth-child(4),.grid>.stat:nth-child(4){animation-delay:.12s}
+.rows>.rowlink:nth-child(5),.tbl tbody tr:nth-child(5),.stack>.card:nth-child(5){animation-delay:.16s}
+.rows>.rowlink:nth-child(n+6),.tbl tbody tr:nth-child(n+6),.stack>.card:nth-child(n+6){animation-delay:.2s}
+.act .ic svg{transition:transform .3s var(--ease)}
+.act:hover .ic svg{transform:rotate(90deg) scale(1.1)}
+.act.alt:hover .ic svg{transform:translateY(-2px) scale(1.12)}
+.steps i.on{transform-origin:left;animation:growx .5s var(--ease) both}
+.steps i.on:nth-child(2){animation-delay:.1s}.steps i.on:nth-child(3){animation-delay:.2s}.steps i.on:nth-child(4){animation-delay:.3s}
+.msg{animation:rise .3s var(--ease)}
 `;

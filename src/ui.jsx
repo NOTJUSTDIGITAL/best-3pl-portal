@@ -129,7 +129,7 @@ export function Stat({ icon, label, value, detail, onClick }) {
   return (
     <Tag className="stat" onClick={onClick}>
       <div className="k">{icon}{label}</div>
-      <div className="v">{value}</div>
+      <div className="v">{typeof value === "number" ? <CountUp value={value} /> : value}</div>
       {detail && <div className="d">{detail}</div>}
     </Tag>
   );
@@ -240,4 +240,24 @@ export function HBars({ rows, unit }) {
       ))}
     </div>
   );
+}
+
+/* Numbers on stat tiles count up to their value, and glide when it changes. */
+function CountUp({ value }) {
+  const [shown, setShown] = useState(() => (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? value : 0));
+  const from = useRef(shown);
+  useEffect(() => {
+    const a = from.current, b = value;
+    if (a === b || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) { from.current = b; setShown(b); return; }
+    const t0 = performance.now(), dur = 650; let raf;
+    const step = (now) => {
+      const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+      const v = Math.round(a + (b - a) * e);
+      from.current = v; setShown(v);
+      if (p < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return shown.toLocaleString("en-US");
 }

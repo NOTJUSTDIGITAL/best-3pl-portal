@@ -11,6 +11,7 @@ import {
   fmtDate, fmtShort, money, today, clientLabel,
 } from "./data.js";
 import { useRoute, go, Gate, PageHead, Empty, Field, StatusBadge, ServiceChips, Seg } from "./ui.jsx";
+import { success, playIntro } from "./fx.js";
 import { ServiceFields, ServiceDetail, Thread, NotificationsList, AppearancePicker, DeliveryModal, PasswordForm, deliveryLine } from "./shared.jsx";
 
 /* ---- sign-up from an invite link --------------------------------------------- */
@@ -41,7 +42,7 @@ export function SignUp({ token, onSignedIn }) {
     if (!r.ok) { setBusy(false); setErr(r.error || "Couldn't create your account."); return; }
     const { data, error } = await sb.auth.signInWithPassword({ email: f.email.trim().toLowerCase(), password: f.password });
     if (error || !data?.user) { setBusy(false); go("/"); window.location.reload(); return; }
-    go("/");
+    go("/"); playIntro();
     await onSignedIn(data.user);
   };
   if (state === "checking") return <Gate><p style={{ textAlign: "center" }}>Checking your link…</p></Gate>;
@@ -315,7 +316,7 @@ function RequestForm({ ctx }) {
     const { data, error } = await sb.rpc("client_request_job", { p_reference: j.reference || "", p_needed_by: needed || null, p_details: details, p_note: note.trim() });
     setBusy(false);
     if (error) { setErr("Couldn't send your request — " + error.message); return; }
-    flushEmails(); await ctx.refresh(); go(`/orders/${data}`);
+    success("Request sent"); flushEmails(); await ctx.refresh(); go(`/orders/${data}`);
   };
   return (
     <div style={{ maxWidth: 760 }}>

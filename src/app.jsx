@@ -17,6 +17,7 @@ import {
 } from "./data.js";
 import { ServiceFields, ServiceDetail, Thread, NotificationsList, AppearancePicker, DeliveryModal, PasswordForm, deliveryLine } from "./shared.jsx";
 import { ClientApp, SignUp } from "./client.jsx";
+import { success, playIntro } from "./fx.js";
 import {
   useRoute, go, Gate, PageHead, Empty, Field, NumField, Modal, StatusBadge, BillingBadge, ServiceChips,
   Stat, Seg, CopyBlock, BarChart, HBars,
@@ -314,6 +315,7 @@ function Login({ onSignedIn }) {
         : "Couldn't sign in" + (error?.message ? " — " + error.message : "") + ".");
       return;
     }
+    playIntro();
     await onSignedIn(data.user);
   };
   const onKey = (e) => e.key === "Enter" && goIn();
@@ -683,7 +685,7 @@ function JobDetail({ ctx, job }) {
   };
   const complete = async () => {
     const saved = await upsertJob({ ...job, status: "completed", completedAt: today() });
-    if (saved) sendEmail(saved);
+    if (saved) { success("Job complete"); sendEmail(saved); }
   };
   const setStatus = (status) => upsertJob({ ...job, status, completedAt: null });
   const reopen = async () => { setConfirmReopen(false); await setStatus("in_progress"); };
@@ -1036,7 +1038,7 @@ function JobForm({ ctx, existing }) {
     setBusy(true);
     const saved = await ctx.upsertJob(j);
     setBusy(false);
-    if (saved) go(`/jobs/${j.id}`);
+    if (saved) { if (!existing) success("Job logged"); go(`/jobs/${j.id}`); }
   };
   const sorted = [...clients].sort((a, b) => clientLabel(a).localeCompare(clientLabel(b)));
 
@@ -1461,6 +1463,7 @@ function InvoiceModal({ ctx, invoice, clientId, jobIds, onClose, onDone }) {
       : await ctx.createInvoice({ clientId, jobIds, ...f, file });
     setBusy(false);
     if (!r.ok) { setErr(r.error); return; }
+    if (!invoice) success(js.length === 1 ? "Marked invoiced" : `${js.length} jobs invoiced`, false);
     onDone?.(); onClose();
   };
   const remove = async () => {

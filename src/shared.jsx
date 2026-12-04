@@ -6,6 +6,7 @@ import {
   today, getTheme, setTheme, flushEmails,
 } from "./data.js";
 import { go, Field, NumField, Modal, Seg, Empty } from "./ui.jsx";
+import { success } from "./fx.js";
 
 /* ---- the service sections of a job: form ------------------------------------
    hideCosts: the client's request form never asks for (or shows) costs. */
@@ -242,7 +243,7 @@ export function DeliveryModal({ clientId, jobs, clients, defaultJobId, onClose, 
     });
     setBusy(false);
     if (error) { setErr("Couldn't save — " + error.message); return; }
-    flushEmails(); onSaved?.(); onClose();
+    success(clients ? "Delivery added" : "Alert sent", false); flushEmails(); onSaved?.(); onClose();
   };
   return (
     <Modal onClose={onClose} title={clients ? "Add a delivery" : "Send a delivery alert"}>
