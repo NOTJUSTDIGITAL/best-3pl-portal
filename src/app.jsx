@@ -249,6 +249,7 @@ export default function App() {
       <p>This portal isn't connected to its database yet. Add <b>SUPABASE_URL</b> and <b>SUPABASE_PUBLISHABLE_KEY</b> in Netlify (Site configuration → Environment variables), then redeploy.</p>
     </Gate>
   );
+  if (route[0] === "reset" && route[1]) return <ResetFromLink token={route[1]} onSignedIn={loadProfile} />;
   if (phase === "signedout") return route[0] === "join" && route[1] ? <SignUp token={route[1]} onSignedIn={loadProfile} /> : <Login onSignedIn={loadProfile} />;
   if (me.must_change_password) return (
     <Gate title="Choose your password">
@@ -306,6 +307,7 @@ export default function App() {
 
 /* ---- sign in ------------------------------------------------------------- */
 function Login({ onSignedIn }) {
+  const [forgot, setForgot] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [err, setErr] = useState("");
@@ -325,6 +327,7 @@ function Login({ onSignedIn }) {
     await onSignedIn(data.user);
   };
   const onKey = (e) => e.key === "Enter" && goIn();
+  if (forgot) return <ForgotPassword startEmail={email} onBack={() => setForgot(false)} />;
   return (
     <Gate>
       <div className="muted" style={{ fontSize: 14, margin: "-14px 0 22px", textAlign: "center" }}>Job & billing portal</div>
@@ -334,7 +337,80 @@ function Login({ onSignedIn }) {
       </div>
       {err && <div style={{ color: "var(--red)", fontSize: 13, marginTop: 10 }}>{err}</div>}
       <button onClick={goIn} disabled={busy} className="btn primary" style={{ width: "100%", justifyContent: "center", marginTop: 18 }}>{busy ? "Signing in…" : "Sign in"}</button>
-      <div className="muted" style={{ fontSize: 12.5, marginTop: 14 }}>Forgot your password? Ask a Best 3PL admin to reset it.</div>
+      <div style={{ textAlign: "center", marginTop: 16 }}><button className="link" onClick={() => setForgot(true)}>Forgot your password?</button></div>
+    </Gate>
+  );
+}
+
+function ForgotPassword({ startEmail, onBack }) {
+  const [email, setEmail] = useState(startEmail || "");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [sent, setSent] = useState(false);
+  const send = async () => {
+    if (busy) return;
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) { setErr("Enter the email you sign in with."); return; }
+    setBusy(true); setErr("");
+    const r = await apiPost("/api/reset", { email: email.trim() });
+    setBusy(false);
+    if (!r.ok) { setErr(r.error || "Couldn't send the email. Try again in a minute."); return; }
+    setSent(true);
+  };
+  if (sent) return (
+    <Gate title="Check your email">
+      <p>If there's an account for <b>{email.trim()}</b>, a link to choose a new password is on its way. It works once and expires in about an hour. Check your spam folder if you don't see it.</p>
+      <button className="btn ghost" onClick={onBack}>Back to Sign In</button>
+    </Gate>
+  );
+  return (
+    <Gate title="Reset your password">
+      <p>Enter the email you sign in with and we'll send you a link to choose a new password.</p>
+      <Field label="Email"><input className="input" autoFocus type="email" autoComplete="username" value={email} onChange={(e) => { setEmail(e.target.value); setErr(""); }} onKeyDown={(e) => e.key === "Enter" && send()} placeholder="you@company.com" /></Field>
+      {err && <div className="note red" style={{ marginTop: 12 }}>{err}</div>}
+      <button className="btn primary" style={{ width: "100%", justifyContent: "center", marginTop: 18 }} disabled={busy} onClick={send}>{busy ? "Sending…" : "Email Me a Link"}</button>
+      <div style={{ textAlign: "center", marginTop: 16 }}><button className="link" onClick={onBack}>Back to Sign In</button></div>
+    </Gate>
+  );
+}
+
+/* Opened from the emailed link. The link is only used up when the new password
+   is submitted, so an email scanner that previews it doesn't spoil it. */
+function ResetFromLink({ token, onSignedIn }) {
+  const [a, setA] = useState("");
+  const [b, setB] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [dead, setDead] = useState(false);
+  const leave = () => { go("/"); window.location.reload(); };
+  const save = async () => {
+    if (busy) return;
+    if (a.length < 8) { setErr("Use at least 8 characters."); return; }
+    if (a !== b) { setErr("Those two passwords don't match."); return; }
+    setBusy(true); setErr("");
+    const { data, error } = await sb.auth.verifyOtp({ token_hash: decodeURIComponent(token), type: "recovery" });
+    if (error || !data?.user) { setBusy(false); setDead(true); return; }
+    const { error: e2 } = await sb.auth.updateUser({ password: a });
+    if (e2) { setBusy(false); setErr("Couldn't set that password — " + e2.message); return; }
+    await sb.from("profiles").update({ must_change_password: false }).eq("id", data.user.id);
+    go("/"); success("Password changed", false);
+    await onSignedIn(data.user);
+  };
+  if (dead) return (
+    <Gate title="This link has expired">
+      <p>Reset links work once and expire after about an hour. Ask for a new one from the sign-in screen.</p>
+      <button className="btn primary" onClick={leave}>Go to Sign In</button>
+    </Gate>
+  );
+  const onKey = (e) => e.key === "Enter" && save();
+  return (
+    <Gate title="Choose a new password">
+      <div className="stack" style={{ gap: 12 }}>
+        <Field label="New password"><input className="input" autoFocus type="password" autoComplete="new-password" value={a} onChange={(e) => { setA(e.target.value); setErr(""); }} onKeyDown={onKey} placeholder="At least 8 characters" /></Field>
+        <Field label="New password again"><input className="input" type="password" autoComplete="new-password" value={b} onChange={(e) => { setB(e.target.value); setErr(""); }} onKeyDown={onKey} /></Field>
+      </div>
+      {err && <div className="note red" style={{ marginTop: 12 }}>{err}</div>}
+      <button className="btn primary" style={{ width: "100%", justifyContent: "center", marginTop: 18 }} disabled={busy} onClick={save}>{busy ? "Saving…" : "Save Password and Sign In"}</button>
+      <div style={{ textAlign: "center", marginTop: 16 }}><button className="link" onClick={leave}>Cancel</button></div>
     </Gate>
   );
 }
