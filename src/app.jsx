@@ -220,7 +220,7 @@ export default function App() {
   };
 
   /* ---- gates ---- */
-  if (phase === "boot") return <div style={{ minHeight: "100vh", background: "var(--espresso)" }} />;
+  if (phase === "boot") return <div style={{ minHeight: "100vh", background: "var(--paper)" }} />;
   if (phase === "nosetup") return (
     <Gate title="Almost there">
       <p>This portal isn't connected to its database yet. Add <b>SUPABASE_URL</b> and <b>SUPABASE_PUBLISHABLE_KEY</b> in Netlify (Site configuration → Environment variables), then redeploy.</p>
@@ -246,7 +246,7 @@ export default function App() {
   const ctx = {
     me, isAdmin, clients, jobs, team, invoices, settings, billingReady, who, refresh,
     upsertClient, deleteClient, upsertJob, deleteJob, createInvoice, updateInvoice, deleteInvoice,
-    openInvoiceFile, saveSettings, setMe,
+    openInvoiceFile, saveSettings, setMe, signOut,
   };
   const toBill = jobs.filter((j) => j.status === "completed" && j.billingStatus !== "invoiced");
   let seen = recall("billing_seen");
@@ -301,7 +301,7 @@ function Login({ onSignedIn }) {
   const onKey = (e) => e.key === "Enter" && goIn();
   return (
     <Gate>
-      <div className="muted" style={{ fontSize: 13, margin: "-10px 0 22px" }}>Job & billing portal</div>
+      <div className="muted" style={{ fontSize: 14, margin: "-14px 0 22px", textAlign: "center" }}>Job & billing portal</div>
       <div className="stack" style={{ gap: 12 }}>
         <Field label="Email"><input className="input" autoFocus type="email" autoComplete="username" value={email} onChange={(e) => { setEmail(e.target.value); setErr(""); }} onKeyDown={onKey} placeholder="you@company.com" /></Field>
         <Field label="Password"><input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => { setPassword(e.target.value); setErr(""); }} onKeyDown={onKey} placeholder="Your password" /></Field>
@@ -342,32 +342,56 @@ function PasswordForm({ me, onDone }) {
   );
 }
 
-/* ---- sidebar -------------------------------------------------------------- */
+/* ---- navigation: sidebar on wide screens, top bar + tab bar on phones -------- */
 function Sidebar({ route, me, isAdmin, toBill, hasNew, onLogout }) {
   const cur = route[0] || "";
-  const item = (key, href, icon, label, extra) => (
-    <a href={href} className={cur === key ? "on" : ""}>{icon}{label}{extra}</a>
+  const items = [
+    ["", "#/", LayoutDashboard, "Dashboard", "Home"],
+    ["jobs", "#/jobs", ClipboardList, "Jobs", "Jobs"],
+    ["clients", "#/clients", Building2, "Clients", "Clients"],
+    ...(isAdmin ? [["billing", "#/billing", Receipt, "Billing", "Billing"]] : []),
+    ["settings", "#/settings", SettingsIcon, "Settings", "Settings"],
+  ];
+  const name = me.full_name || me.email;
+  const initials = name.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+  const brand = (
+    <a href="#/" className="brand">
+      <img src={LOGO} alt="" />
+      <div><b>Best 3PL</b><small>Jobs & billing</small></div>
+    </a>
   );
   return (
-    <aside className="side">
-      <a href="#/" className="brand" style={{ textDecoration: "none" }}>
-        <img src={LOGO} alt="" />
-        <div><b>BEST 3PL</b><small>Job & billing portal</small></div>
-      </a>
-      <nav className="nav">
-        {item("", "#/", <LayoutDashboard size={17} />, "Dashboard")}
-        {item("jobs", "#/jobs", <ClipboardList size={17} />, "Jobs")}
-        {item("clients", "#/clients", <Building2 size={17} />, "Clients")}
-        {isAdmin && item("billing", "#/billing", <Receipt size={17} />, "Billing",
-          toBill > 0 && <><span className="count" title={`${toBill} ready to bill`}>{toBill}</span>{hasNew && <span className="dot" title="New since you last opened Billing" />}</>)}
-        {item("settings", "#/settings", <SettingsIcon size={17} />, "Settings")}
+    <>
+      <aside className="side">
+        {brand}
+        <a href="#/jobs/new" className="btn primary side-new"><Plus size={16} /> New Job</a>
+        <nav className="nav" aria-label="Main">
+          {items.map(([key, href, Icon, label]) => (
+            <a key={key} href={href} className={cur === key ? "on" : ""} aria-current={cur === key ? "page" : undefined}>
+              <Icon size={18} />{label}
+              {key === "billing" && toBill > 0 && <><span className="count" title={`${toBill} ready to bill`}>{toBill}</span>{hasNew && <span className="dot" title="New since you last opened Billing" />}</>}
+            </a>
+          ))}
+        </nav>
+        <div className="side-foot">
+          <div className="avatar" aria-hidden="true">{initials}</div>
+          <div className="side-user">{name}<span>{me.role === "admin" ? "Admin" : "Staff"}</span></div>
+          <button onClick={onLogout} className="side-btn" title="Sign out" aria-label="Sign out"><LogOut size={16} /></button>
+        </div>
+      </aside>
+      <header className="topbar">
+        {brand}
+        <a href="#/jobs/new" className="plus" aria-label="New job"><Plus size={20} /></a>
+      </header>
+      <nav className="tabbar" aria-label="Main">
+        {items.map(([key, href, Icon, , short]) => (
+          <a key={key} href={href} className={cur === key ? "on" : ""} aria-current={cur === key ? "page" : undefined}>
+            <Icon size={22} />{short}
+            {key === "billing" && toBill > 0 && <span className="count">{toBill}</span>}
+          </a>
+        ))}
       </nav>
-      <div className="side-foot">
-        <a href="#/jobs/new" className="btn primary" style={{ justifyContent: "center", background: "#fff", color: "var(--espresso)" }}><Plus size={16} /> New job</a>
-        <div className="side-user">{me.full_name || me.email}<span>{me.role === "admin" ? "Admin" : "Staff"}</span></div>
-        <button onClick={onLogout} className="side-btn"><LogOut size={14} /> Sign out</button>
-      </div>
-    </aside>
+    </>
   );
 }
 
@@ -434,11 +458,10 @@ function Dashboard({ ctx, toBill, newToBill }) {
       <PageHead
         title={`${hello}${first ? ", " + first : ""}`}
         sub={new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
-        actions={<a href="#/jobs/new" className="btn primary"><Plus size={16} /> New job</a>}
       />
 
       {isAdmin && toBill.length > 0 && (
-        <div className="card" style={{ borderColor: "#E5D3C6", background: "var(--tint)" }}>
+        <div className="card accent">
           <div className="card-h" style={{ marginBottom: 10 }}>
             <div>
               <h2 className="row" style={{ gap: 8 }}><Receipt size={17} /> {toBill.length} completed job{toBill.length === 1 ? "" : "s"} ready to bill {newToBill > 0 && <span className="new-pill">{newToBill} NEW</span>}</h2>
@@ -575,7 +598,7 @@ function JobsPage({ ctx }) {
       <PageHead title="Jobs" sub={`${fmtNum(list.length)} of ${fmtNum(jobs.length)} job${jobs.length === 1 ? "" : "s"}`}
         actions={<>
           <button onClick={() => exportCSV(list, clients, invoices)} className="btn ghost" disabled={!list.length}><Download size={15} /> Export these</button>
-          <a href={client ? `#/jobs/new?client=${client}` : "#/jobs/new"} className="btn primary"><Plus size={16} /> New job</a>
+          <a href={client ? `#/jobs/new?client=${client}` : "#/jobs/new"} className="btn primary hide-sm"><Plus size={16} /> New job</a>
         </>} />
       <div className="toolbar">
         <div className="search"><Search size={16} /><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search client, reference, FBA #, notes, invoice #" /></div>
@@ -869,7 +892,7 @@ function JobForm({ ctx, existing }) {
 
       <Svc icon={<Truck size={18} />} title="Freight" subtitle="One row per truck" on={j.freight.on} onToggle={() => toggle("freight")}>
         {j.freight.trucks.map((t, i) => (
-          <div key={t.id} style={{ border: "1px solid var(--line)", borderRadius: 10, padding: 12 }}>
+          <div key={t.id} className="subcard">
             <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
               <span className="mono" style={{ fontSize: 12, fontWeight: 700, color: "var(--brand)" }}>TRUCK {i + 1}</span>
               {j.freight.trucks.length > 1 && <button onClick={() => removeTruck(i)} className="link red"><Trash2 size={13} /> Remove</button>}
@@ -898,8 +921,8 @@ function JobForm({ ctx, existing }) {
         <Field label="Notes / problems"><textarea className="input" value={j.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Anything billing or the team should know" /></Field>
       </div>
 
-      <div className="row" style={{ justifyContent: "flex-end", marginTop: 18 }}>
-        {!valid && <span style={{ color: "var(--red)", fontSize: 13 }}>Pick a client first.</span>}
+      <div className="savebar">
+        {!valid && <span className="hide-sm" style={{ color: "var(--red)", fontSize: 13 }}>Pick a client first.</span>}
         <a href={"#" + cancelTo} className="btn ghost">Cancel</a>
         <button disabled={!valid || busy} onClick={save} className="btn primary">{busy ? "Saving…" : existing ? "Save changes" : "Save job"}</button>
       </div>
@@ -954,10 +977,10 @@ function ClientsPage({ ctx }) {
                   <tr key={c.id} className="click" onClick={() => go(`/clients/${c.id}`)}>
                     <td><a href={`#/clients/${c.id}`} className="strong" style={{ color: "var(--ink)", textDecoration: "none" }}>{clientLabel(c)}</a></td>
                     <td className="muted">{c.name || "—"}{c.phone && <div className="small">{c.phone}</div>}</td>
-                    <td className="r num">{s.total}</td>
-                    <td className="r num">{s.open || "—"}</td>
-                    {isAdmin && <td className="r num">{s.toBill ? <span className="badge brown">{s.toBill}</span> : "—"}</td>}
-                    <td className="num muted" style={{ whiteSpace: "nowrap" }}>{s.last ? fmtDate(s.last) : "—"}</td>
+                    <td className="r num" data-l="Jobs">{s.total}</td>
+                    <td className="r num" data-l="Open">{s.open || "—"}</td>
+                    {isAdmin && <td className="r num" data-l="To bill">{s.toBill ? <span className="badge brown">{s.toBill}</span> : "—"}</td>}
+                    <td className="num muted" data-l="Last job" style={{ whiteSpace: "nowrap" }}>{s.last ? fmtDate(s.last) : "—"}</td>
                   </tr>
                 );
               })}
@@ -1069,7 +1092,7 @@ function ClientDetail({ ctx, client }) {
                       <td>{j.reference || <span className="muted">—</span>}</td>
                       <td><ServiceChips job={j} /></td>
                       <td><div className="stack" style={{ gap: 5, alignItems: "flex-start" }}><StatusBadge status={j.status} />{isAdmin && <BillingBadge job={j} invoice={imap[j.invoiceId]} />}</div></td>
-                      <td className="small muted">{j.legacyId ? "Old portal" : ctx.who(j.createdBy) || "—"}</td>
+                      <td className="small muted" data-l="Logged by">{j.legacyId ? "Old portal" : ctx.who(j.createdBy) || "—"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1088,8 +1111,8 @@ function ClientDetail({ ctx, client }) {
                   <tr key={i.id} className="click" onClick={() => go(`/billing/invoices?open=${i.id}`)}>
                     <td className="strong">{i.number || "—"}</td>
                     <td className="num">{fmtDate(i.date)}</td>
-                    <td className="r num">{jobs.filter((j) => j.invoiceId === i.id).length}</td>
-                    <td className="r num">{money(i.amount)}</td>
+                    <td className="r num" data-l="Jobs">{jobs.filter((j) => j.invoiceId === i.id).length}</td>
+                    <td className="r num" data-l="Amount">{money(i.amount)}</td>
                     <td onClick={(e) => e.stopPropagation()}>{i.filePath ? <button className="link" onClick={() => openInvoiceFile(i)}><FileText size={14} /> PDF</button> : <span className="muted small">None</span>}</td>
                   </tr>
                 ))}
@@ -1242,8 +1265,8 @@ function InvoicesList({ ctx }) {
                   <td className="strong">{i.number || <span className="muted">No number</span>}</td>
                   <td>{clientLabel(clients.find((c) => c.id === i.clientId))}</td>
                   <td className="num" style={{ whiteSpace: "nowrap" }}>{fmtDate(i.date)}</td>
-                  <td className="r num">{jobs.filter((j) => j.invoiceId === i.id).length}</td>
-                  <td className="r num">{money(i.amount)}</td>
+                  <td className="r num" data-l="Jobs">{jobs.filter((j) => j.invoiceId === i.id).length}</td>
+                  <td className="r num" data-l="Amount">{money(i.amount)}</td>
                   <td onClick={(e) => e.stopPropagation()}>{i.filePath ? <button className="link" onClick={() => openInvoiceFile(i)}><FileText size={14} /> PDF</button> : <button className="link" onClick={() => setOpen(i.id)}><Paperclip size={13} /> Attach</button>}</td>
                 </tr>
               ))}
@@ -1332,7 +1355,7 @@ function InvoiceModal({ ctx, invoice, clientId, jobIds, onClose, onDone }) {
           onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); pick(e.dataTransfer.files?.[0]); }}>
           {file ? <span className="row" style={{ gap: 8 }}><Paperclip size={14} /> {file.name} <span className="muted small">({Math.round(file.size / 1024)} KB) — click to change</span></span>
             : invoice?.filePath ? <span className="row" style={{ gap: 8 }}><FileText size={14} /> {invoice.fileName || "Attached file"} <span className="muted small">— click to replace</span></span>
-            : <span><Upload size={14} style={{ verticalAlign: -2 }} /> Drop the QuickBooks PDF here, or click to choose. Optional.</span>}
+            : <span><Upload size={14} style={{ verticalAlign: -2 }} /> Choose the QuickBooks PDF, or drop it here. Optional.</span>}
         </div>
         <input ref={fileRef} type="file" accept="application/pdf,image/png,image/jpeg" style={{ display: "none" }} onChange={(e) => pick(e.target.files?.[0])} />
         {invoice?.filePath && !file && <button className="link" style={{ marginTop: 8 }} onClick={() => ctx.openInvoiceFile(invoice)}><FileText size={14} /> Open current file</button>}
@@ -1385,6 +1408,7 @@ function AccountSettings({ ctx }) {
         <Field label="Email (sign-in)"><input className="input" value={me.email} disabled /></Field>
         <div className="row"><button className="btn primary" disabled={name.trim() === (me.full_name || "")} onClick={saveName}>Save name</button>{msg && <span className="small muted">{msg}</span>}</div>
         <div className="small muted">Access level: <b>{me.role === "admin" ? "Admin" : "Staff"}</b></div>
+        <div><button className="btn ghost" onClick={ctx.signOut}><LogOut size={15} /> Sign Out</button></div>
       </div>
       <div className="card">
         <div className="card-h"><h2>Change password</h2></div>
@@ -1445,7 +1469,7 @@ function RatesSettings() {
   ];
   return (
     <div className="card">
-      <div className="card-h"><div><h2>Rates</h2><div className="sub">Coming next: automatic billing totals on every job</div></div><span className="badge gray">NOT SET UP YET</span></div>
+      <div className="card-h"><div><h2>Rates</h2><div className="sub">Coming next: automatic billing totals on every job</div></div><span className="badge gray">Not Set Up Yet</span></div>
       <p className="muted" style={{ fontSize: 14, marginTop: 0, lineHeight: 1.55, maxWidth: 680 }}>
         Once your rate sheet is in, each completed job will show what it should be billed, and Billing will total it per client. Send over your pricing template and these will be filled in. The units below are placeholders until then.
       </p>
@@ -1518,7 +1542,7 @@ function Team({ ctx }) {
             {people.map((p) => (
               <tr key={p.id}>
                 <td><div className="strong">{p.full_name || p.email}{p.id === me.id && <span className="muted" style={{ fontWeight: 500 }}> · you</span>}</div><div className="small muted">{p.email}{p.must_change_password ? " · hasn't set their own password yet" : ""}</div></td>
-                <td className="r num">{logged(p.id)}</td>
+                <td className="r num" data-l="Jobs logged this month">{logged(p.id)}</td>
                 <td>
                   <select className="input" value={p.role} disabled={p.id === me.id} title={p.id === me.id ? "You can't change your own access" : "Access level"} onChange={(e) => setRole(p, e.target.value)} style={{ width: 130, padding: "7px 9px" }}>
                     <option value="admin">Admin</option><option value="staff">Staff</option><option value="none">No access</option>

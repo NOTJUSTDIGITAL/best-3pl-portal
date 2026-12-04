@@ -25,11 +25,11 @@ export function Gate({ title, children }) {
   return (
     <div className="gate">
       <div className="gate-card">
-        <div className="row" style={{ marginBottom: 18, gap: 10 }}>
-          <img src={LOGO} alt="Best 3PL" style={{ width: 40, height: 40, borderRadius: 9, display: "block" }} />
-          <div className="mono" style={{ fontWeight: 700, letterSpacing: 1, fontSize: 18 }}>BEST 3PL</div>
+        <div className="gate-brand">
+          <img src={LOGO} alt="" />
+          <b>Best 3PL</b>
         </div>
-        {title && <h1 style={{ margin: "0 0 8px", fontSize: 19, fontWeight: 800 }}>{title}</h1>}
+        {title && <h1 style={{ margin: "0 0 8px", fontSize: 19, fontWeight: 700 }}>{title}</h1>}
         {children}
       </div>
     </div>
@@ -103,7 +103,7 @@ export function StatusBadge({ status }) {
   const done = status === "completed";
   return (
     <span className={"badge " + (done ? "green" : "amber")}>
-      {done ? <CheckCircle2 size={12} /> : <Clock size={12} />}{done ? "COMPLETED" : "IN PROGRESS"}
+      {done ? <CheckCircle2 size={12} /> : <Clock size={12} />}{done ? "Completed" : "In Progress"}
     </span>
   );
 }
@@ -111,9 +111,9 @@ export function StatusBadge({ status }) {
 export function BillingBadge({ job, invoice }) {
   if (job.status !== "completed") return null;
   if (job.billingStatus === "invoiced") {
-    return <span className="badge blue"><FileCheck2 size={12} />{invoice?.number ? `INVOICED · ${invoice.number}` : "INVOICED"}</span>;
+    return <span className="badge blue"><FileCheck2 size={12} />{invoice?.number ? `Invoiced · ${invoice.number}` : "Invoiced"}</span>;
   }
-  return <span className="badge brown"><Receipt size={12} />TO BILL</span>;
+  return <span className="badge brown"><Receipt size={12} />To Bill</span>;
 }
 
 export function ServiceChips({ job, empty = "No services tagged" }) {
@@ -151,7 +151,7 @@ export function CopyBlock({ text }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => { try { await navigator.clipboard.writeText(text); setCopied(true); } catch { setCopied(false); } };
   return (
-    <div style={{ background: "var(--paper)", border: "1px solid var(--line)", borderRadius: 10, padding: 12 }}>
+    <div style={{ background: "var(--fill2)", borderRadius: 12, padding: 12 }}>
       <pre className="mono" style={{ margin: 0, fontSize: 13, whiteSpace: "pre-wrap", wordBreak: "break-all" }}>{text}</pre>
       <button onClick={copy} className="btn ghost sm" style={{ marginTop: 10 }}><Copy size={14} /> {copied ? "Copied" : "Copy"}</button>
     </div>
