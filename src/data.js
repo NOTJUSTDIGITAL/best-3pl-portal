@@ -41,13 +41,12 @@ export async function fetchRows(table, columns = "*") {
 }
 
 export async function fetchAll(isAdmin) {
-  const [c, j, p] = await Promise.all([
-    fetchRows("clients"),
-    fetchRows("jobs"),
-    fetchRows("profiles", "id, email, full_name, role, must_change_password, created_at"),
-  ]);
-  // Billing tables arrive with the database update. Until it has been run,
-  // the rest of the portal keeps working and Billing says what's missing.
+  const [c, j] = await Promise.all([fetchRows("clients"), fetchRows("jobs")]);
+  // Columns added by later database updates may not exist yet; fall back so the
+  // portal keeps working until each update has been run.
+  let p;
+  try { p = await fetchRows("profiles", "id, email, full_name, role, must_change_password, created_at, client_id, notify_client_activity"); }
+  catch { p = await fetchRows("profiles", "id, email, full_name, role, must_change_password, created_at"); }
   let invoices = [], settings = null, billingReady = true;
   if (isAdmin) {
     try { invoices = (await fetchRows("invoices")).map(invoiceFromRow); } catch { billingReady = false; }
@@ -57,8 +56,41 @@ export async function fetchAll(isAdmin) {
     if (error) throw error;
     settings = data;
   } catch { billingReady = false; }
-  return { clients: c.map(clientFromRow), jobs: j.map(jobFromRow), team: p, invoices, settings, billingReady };
+  let deliveries = [], messages = [], invites = [], notifications = [], portalReady = true;
+  try {
+    const [d, m, i, n] = await Promise.all([fetchRows("deliveries"), fetchRows("messages"), fetchRows("client_invites"), fetchNotifications()]);
+    deliveries = d.map(deliveryFromRow); messages = m.map(messageFromRow); invites = i; notifications = n;
+  } catch { portalReady = false; }
+  return { clients: c.map(clientFromRow), jobs: j.map(jobFromRow), team: p, invoices, settings, billingReady, deliveries, messages, invites, notifications, portalReady };
 }
+
+export async function fetchNotifications() {
+  const { data, error } = await sb.from("notifications").select("id, kind, title, body, link, created_at, read_at").order("created_at", { ascending: false }).limit(100);
+  if (error) throw error;
+  return data;
+}
+
+/* Everything a client login is allowed to see. Jobs, company details and
+   invoices come through database functions that return only their own
+   company's rows, with internal notes and costs removed. */
+export async function fetchClientData() {
+  const one = async (q) => { const { data, error } = await q; if (error) throw error; return data; };
+  const [company, jobs, invoices, deliveries, messages, notifications] = await Promise.all([
+    one(sb.rpc("client_company")), one(sb.rpc("client_jobs")), one(sb.rpc("client_invoices")),
+    fetchRows("deliveries"), fetchRows("messages"), fetchNotifications(),
+  ]);
+  const co = (company || [])[0] || {};
+  return {
+    company: { id: co.id, businessName: co.business_name || "", name: co.contact_name || "", phone: co.phone || "", email: co.email || "", address: co.address || "" },
+    jobs: (jobs || []).map((r) => jobFromRow({ ...r, client_id: co.id })),
+    invoices: (invoices || []).map((r) => invoiceFromRow({ ...r, client_id: co.id })),
+    deliveries: deliveries.map(deliveryFromRow), messages: messages.map(messageFromRow), notifications,
+  };
+}
+
+/* Ask the server to email any notifications that haven't gone out yet.
+   Fire-and-forget: the in-portal notification is already saved either way. */
+export function flushEmails() { apiPost("/api/notify", {}).catch(() => {}); }
 
 /* ---- shape used on screen  <->  row stored in the database ---------------- */
 export const SECTIONS = ["prep", "cross", "sanit", "storage", "freight", "labor"];
@@ -81,17 +113,52 @@ export function jobFromRow(r) {
     createdAt: r.created_at, updatedAt: r.updated_at,
     createdBy: r.created_by, updatedBy: r.updated_by, completedBy: r.completed_by, legacyId: r.legacy_id || null,
     billingStatus: r.billing_status || "unbilled", invoiceId: r.invoice_id || null,
+    customerNote: r.customer_note || "", requestNote: r.request_note || "", neededBy: dateOnly(r.needed_by) || "",
+    requestedBy: r.requested_by || null,
   };
   for (const k of SECTIONS) j[k] = { ...blank[k], ...(d[k] || {}) };
   return j;
 }
-/* Billing fields are left out on purpose: saving a job never touches them. */
-export const jobToRow = (j) => ({
+/* ---- job statuses --------------------------------------------------------- */
+export const STATUS = {
+  requested:   { label: "Requested",   client: "Request Sent", tone: "blue" },
+  accepted:    { label: "Accepted",    client: "Accepted",     tone: "brown" },
+  in_progress: { label: "In Progress", client: "In Progress",  tone: "amber" },
+  on_hold:     { label: "On Hold",     client: "On Hold",      tone: "red" },
+  completed:   { label: "Completed",   client: "Completed",    tone: "green" },
+  declined:    { label: "Declined",    client: "Declined",     tone: "gray" },
+};
+export const isOpen = (j) => j.status === "accepted" || j.status === "in_progress" || j.status === "on_hold";
+export const isRequest = (j) => j.status === "requested";
+
+/* Billing fields are left out on purpose: saving a job never touches them.
+   The customer note is only sent once the client-portal update is installed. */
+export const jobToRow = (j, withPortal = true) => ({
   id: j.id, client_id: j.clientId, job_date: isDate(j.jobDate) ? j.jobDate : null, reference: j.reference || "",
-  status: j.status === "completed" ? "completed" : "in_progress",
+  status: STATUS[j.status] && (withPortal || j.status === "completed") ? j.status : "in_progress",
   completed_at: j.status === "completed" ? (isDate(j.completedAt) ? j.completedAt : today()) : null,
   details: Object.fromEntries(SECTIONS.map((k) => [k, j[k]])), notes: j.notes || "",
+  ...(withPortal ? { customer_note: j.customerNote || "" } : {}),
 });
+
+export const deliveryFromRow = (r) => ({
+  id: r.id, clientId: r.client_id, jobId: r.job_id || null, expectedDate: dateOnly(r.expected_date), carrier: r.carrier || "",
+  tracking: r.tracking || "", pallets: r.pallets ?? "", cartons: r.cartons ?? "", notes: r.notes || "", status: r.status,
+  receivedAt: r.received_at || null, receivedBy: r.received_by || null, createdAt: r.created_at, createdBy: r.created_by || null,
+});
+export const messageFromRow = (r) => ({
+  id: r.id, clientId: r.client_id, jobId: r.job_id || null, body: r.body, senderId: r.sender_id || null,
+  senderName: r.sender_name || "", fromTeam: !!r.from_team, createdAt: r.created_at,
+});
+export const fmtWhen = (ts) => {
+  if (!ts) return "";
+  const d = new Date(ts), now = new Date();
+  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return time;
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return "Yesterday " + time;
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" }) + ", " + time;
+};
 
 export const invoiceFromRow = (r) => ({
   id: r.id, clientId: r.client_id, number: r.invoice_number || "", date: dateOnly(r.invoice_date),
@@ -219,7 +286,7 @@ export function blankJob(clientId) {
   return {
     id: newId(), clientId, jobDate: today(), reference: "", ...blankSections(),
     notes: "", status: "in_progress", completedAt: null, createdAt: Date.now(),
-    billingStatus: "unbilled", invoiceId: null,
+    billingStatus: "unbilled", invoiceId: null, customerNote: "", requestNote: "", neededBy: "",
   };
 }
 
@@ -316,7 +383,7 @@ export function exportCSV(jobs, clients, invoices = []) {
   const rows = jobs.map((j) => {
     const c = cmap[j.clientId] || {};
     return [
-      j.jobDate, j.status === "completed" ? "Completed" : "In progress", j.completedAt || "",
+      j.jobDate, STATUS[j.status]?.label || j.status, j.completedAt || "",
       j.billingStatus === "invoiced" ? "Invoiced" : "Not invoiced", imap[j.invoiceId]?.number || "",
       c.businessName || "", c.name || "", j.reference || "",
       j.prep.on ? PREP_LABEL[j.prep.type] : "", j.prep.on ? j.prep.units : "", j.prep.on ? j.prep.pallets : "",
@@ -342,3 +409,13 @@ export function exportCSV(jobs, clients, invoices = []) {
 /* ---- tiny per-browser memory (e.g. when Billing was last opened) ---------- */
 export function remember(key, value) { try { localStorage.setItem("b3pl_" + key, value); } catch {} }
 export function recall(key) { try { return localStorage.getItem("b3pl_" + key); } catch { return null; } }
+
+/* ---- appearance: follow the device, or force light / dark ------------------- */
+export function getTheme() { const t = recall("theme"); return t === "light" || t === "dark" ? t : "auto"; }
+export function applyTheme(t = getTheme()) {
+  const root = document.documentElement;
+  if (t === "light" || t === "dark") root.setAttribute("data-theme", t); else root.removeAttribute("data-theme");
+  const dark = t === "dark" || (t === "auto" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute("content", dark ? "#000000" : "#F2F2F7"));
+}
+export function setTheme(t) { remember("theme", t); applyTheme(t); }

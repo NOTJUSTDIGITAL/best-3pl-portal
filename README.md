@@ -15,7 +15,17 @@ jobs to invoice in QuickBooks.
 | Jobs | everyone | Every job, searchable (client, reference, FBA #, notes, invoice #) and filterable by status, service, prep type, client |
 | Clients | everyone | Client list and profiles with stats, a jobs-per-month chart, full job history and invoices |
 | Billing | admins | Completed jobs grouped by client; select jobs, mark them invoiced with the QuickBooks invoice #, amount and PDF |
-| Settings | everyone / admins | Your account for everyone; Team, Company & email, Rates (placeholder), Data for admins |
+| Requests | team | Job requests from clients (accept / decline), delivery alerts (mark received), client sign-up links |
+| Notifications | everyone | In-portal inbox; each one is also emailed |
+| Settings | everyone / admins | Your account and appearance for everyone; Team, Company & email, Rates (placeholder), Data for admins |
+
+### Client portal
+
+A client signs up from a one-time link the team creates, then sees only their own company:
+open orders with status and a note from the team, a request-a-job form, delivery alerts,
+messages, invoices (with PDFs) and notifications. Client logins cannot read the jobs,
+clients, invoices or settings tables at all; they read through database functions that
+return their own rows with internal notes and (by default) costs removed.
 
 ## Setting it up
 
@@ -24,6 +34,8 @@ jobs to invoice in QuickBooks.
 1. `supabase/schema.sql` — logins, clients, jobs, access rules. (Already run on the live site.)
 2. `supabase/update-billing.sql` — billing status on jobs, invoices, settings, the private
    invoice-file folder, and a fix for deleting logins. Safe to run more than once.
+3. `supabase/update-client-portal.sql` — client access rules, job requests and statuses,
+   deliveries, messages, notifications and sign-up links. Safe to run more than once.
 
 ### Netlify environment variables
 
@@ -32,7 +44,7 @@ jobs to invoice in QuickBooks.
 | `SUPABASE_URL` | `https://<project>.supabase.co` — nothing after `.co` |
 | `SUPABASE_PUBLISHABLE_KEY` | `sb_publishable_…` |
 | `SUPABASE_SECRET_KEY` | `sb_secret_…` — server only, never in GitHub |
-| `RESEND_API_KEY`, `MAIL_FROM` | optional, for the completed-job email |
+| `RESEND_API_KEY`, `MAIL_FROM` | needed for any email: notifications and the completed-job email. `MAIL_FROM` looks like `Best 3PL <notifications@yourdomain.com>` on a domain verified in Resend. Settings → Company & email has a Send Test Email button |
 | `BILLING_EMAIL` | optional fallback; the portal's Settings → Company & email wins |
 | `ACCESS_CODE` | only needed for the one-time import from the old portal |
 
@@ -51,7 +63,9 @@ The build must use `--jsx=automatic` (it's in `package.json`), or the page goes 
 
 | File | Role |
 |---|---|
-| `src/app.jsx` | pages and app logic |
+| `src/app.jsx` | team-side pages and app logic |
+| `src/client.jsx` | the client portal and sign-up screen |
+| `src/shared.jsx` | pieces both sides use: service fields, messages, notifications, delivery form |
 | `src/data.js` | Supabase connection, data shapes, helpers, CSV and email text |
 | `src/ui.jsx` | shared pieces: routing, badges, charts, modal |
 | `src/styles.js` | all styling |

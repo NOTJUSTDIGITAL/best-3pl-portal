@@ -1,8 +1,8 @@
 /* Shared building blocks used across the portal's pages. */
 import { useState, useEffect, useRef } from "react";
-import { CheckCircle2, Clock, X, Copy, FileCheck2, Receipt } from "lucide-react";
+import { CheckCircle2, Clock, X, Copy, FileCheck2, Receipt, Send, ThumbsUp, PauseCircle, XCircle } from "lucide-react";
 import { LOGO } from "./logo.js";
-import { jobServices } from "./data.js";
+import { jobServices, STATUS } from "./data.js";
 
 /* ---- routing: the page lives in the address (#/jobs/123), so links, the
    browser's back button and bookmarks all work ------------------------------ */
@@ -99,13 +99,11 @@ export function Modal({ title, children, onClose, wide }) {
   );
 }
 
-export function StatusBadge({ status }) {
-  const done = status === "completed";
-  return (
-    <span className={"badge " + (done ? "green" : "amber")}>
-      {done ? <CheckCircle2 size={12} /> : <Clock size={12} />}{done ? "Completed" : "In Progress"}
-    </span>
-  );
+const STATUS_ICON = { requested: Send, accepted: ThumbsUp, in_progress: Clock, on_hold: PauseCircle, completed: CheckCircle2, declined: XCircle };
+export function StatusBadge({ status, forClient }) {
+  const st = STATUS[status] || STATUS.in_progress;
+  const Icon = STATUS_ICON[status] || Clock;
+  return <span className={"badge " + st.tone}><Icon size={12} />{forClient ? st.client : st.label}</span>;
 }
 /* only meaningful once a job is complete */
 export function BillingBadge({ job, invoice }) {

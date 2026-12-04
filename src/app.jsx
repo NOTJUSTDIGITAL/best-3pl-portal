@@ -5,6 +5,7 @@ import {
   Mail, Download, Trash2, Pencil, Building2, Phone, MapPin, User, LogOut, KeyRound, UserPlus, Upload,
   ShieldCheck, LayoutDashboard, ClipboardList, Receipt, Settings as SettingsIcon, FileText, ExternalLink,
   RotateCcw, Paperclip, Calendar, Users, DollarSign, Database, Sliders, Briefcase,
+  Bell, Inbox, Link2, ThumbsUp, XCircle, MessageCircle, PackagePlus, PackageCheck, Globe,
 } from "lucide-react";
 import { CSS } from "./styles.js";
 import { LOGO } from "./logo.js";
@@ -12,8 +13,10 @@ import {
   sb, initBackend, apiPost, fetchAll, importLegacy, clientToRow, jobToRow, jobFromRow, invoiceFromRow,
   newId, today, ymd, fmtDate, fmtShort, money, num, n0, fmtNum, PREP_LABEL, PREP_SHORT, SERVICE_NAMES,
   newTruck, freightTrucks, freightTotals, normalizeJob, blankJob, jobServices, jobUnits, jobPallets,
-  clientLabel, buildEmail, mailtoLink, exportCSV, remember, recall,
+  clientLabel, buildEmail, mailtoLink, exportCSV, remember, recall, STATUS, isOpen, isRequest, flushEmails, applyTheme, fmtWhen,
 } from "./data.js";
+import { ServiceFields, ServiceDetail, Thread, NotificationsList, AppearancePicker, DeliveryModal, PasswordForm, deliveryLine } from "./shared.jsx";
+import { ClientApp, SignUp } from "./client.jsx";
 import {
   useRoute, go, Gate, PageHead, Empty, Field, NumField, Modal, StatusBadge, BillingBadge, ServiceChips,
   Stat, Seg, CopyBlock, BarChart, HBars,
@@ -32,6 +35,7 @@ import {
   s.id = "b3pl-css";
   s.textContent = CSS;
   document.head.appendChild(s);
+  applyTheme();
 })();
 
 /* ========================================================================== */
@@ -46,6 +50,11 @@ export default function App() {
   const [invoices, setInvoices] = useState([]);
   const [settings, setSettings] = useState(null);
   const [billingReady, setBillingReady] = useState(true);
+  const [deliveries, setDeliveries] = useState([]);
+  const [messages, setMessages] = useState([]);
+  const [invites, setInvites] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [portalReady, setPortalReady] = useState(true);
   const [saveErr, setSaveErr] = useState("");
   const route = useRoute();
 
@@ -82,13 +91,14 @@ export default function App() {
       const d = await fetchAll(isAdmin);
       setClients(d.clients); setJobs(d.jobs); setTeam(d.team); setInvoices(d.invoices);
       setSettings(d.settings); setBillingReady(d.billingReady);
+      setDeliveries(d.deliveries); setMessages(d.messages); setInvites(d.invites); setNotifications(d.notifications); setPortalReady(d.portalReady);
       setLoaded(true); setLoadErr(false);
     } catch { setLoadErr(true); }
   }, [isAdmin]);
 
   useEffect(() => {
     if (!canWork) return;
-    refresh();
+    refresh(); flushEmails();
     const tick = () => { if (document.visibilityState === "visible") refresh(); };
     const timer = setInterval(tick, 60000);
     window.addEventListener("focus", tick);
@@ -127,13 +137,13 @@ export default function App() {
   const upsertJob = async (j) => {
     const isNew = !jobs.some((x) => x.id === j.id);
     setJobs((prev) => (isNew ? [...prev, j] : prev.map((x) => (x.id === j.id ? j : x))));
-    const row = jobToRow(j);
+    const row = jobToRow(j, portalReady);
     const q = isNew ? sb.from("jobs").insert(row) : sb.from("jobs").update(row).eq("id", j.id);
     const { data, error } = await q.select("*").single();
     if (error) { failed("save that job", error); return null; }
     const saved = jobFromRow(data);
     setJobs((prev) => prev.map((x) => (x.id === saved.id ? saved : x)));
-    setSaveErr("");
+    setSaveErr(""); flushEmails();
     return saved;
   };
   const deleteJob = async (id) => {
@@ -173,6 +183,7 @@ export default function App() {
       setInvoices((prev) => [...prev, inv]);
       const byId = Object.fromEntries(marked.map((r) => [r.id, jobFromRow(r)]));
       setJobs((prev) => prev.map((j) => byId[j.id] || j));
+      flushEmails();
       return { ok: true, invoice: inv };
     } catch (e) {
       if (up) await sb.storage.from("invoices").remove([up.path]);
@@ -212,6 +223,11 @@ export default function App() {
     if (error || !data?.signedUrl) { w?.close(); setSaveErr("Couldn't open that file — " + (error?.message || "unknown error")); return; }
     if (w) w.location = data.signedUrl; else window.location.href = data.signedUrl;
   };
+  const markReceived = async (d) => {
+    const { error } = await sb.from("deliveries").update({ status: "received" }).eq("id", d.id);
+    if (error) setSaveErr("Couldn't mark that delivery received — " + error.message);
+    flushEmails(); await refresh();
+  };
   const saveSettings = async (patch) => {
     const { data, error } = await sb.from("settings").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", 1).select("*").single();
     if (error) return { ok: false, error: error.message };
@@ -226,7 +242,7 @@ export default function App() {
       <p>This portal isn't connected to its database yet. Add <b>SUPABASE_URL</b> and <b>SUPABASE_PUBLISHABLE_KEY</b> in Netlify (Site configuration → Environment variables), then redeploy.</p>
     </Gate>
   );
-  if (phase === "signedout") return <Login onSignedIn={loadProfile} />;
+  if (phase === "signedout") return route[0] === "join" && route[1] ? <SignUp token={route[1]} onSignedIn={loadProfile} /> : <Login onSignedIn={loadProfile} />;
   if (me.must_change_password) return (
     <Gate title="Choose your password">
       <p>You signed in with a temporary password. Pick your own to continue.</p>
@@ -234,11 +250,10 @@ export default function App() {
       <button onClick={signOut} className="link" style={{ marginTop: 14 }}><LogOut size={14} /> Sign out</button>
     </Gate>
   );
+  if (me.role === "client") return <ClientApp me={me} setMe={setMe} signOut={signOut} />;
   if (!isStaff) return (
-    <Gate title={me.role === "client" ? "Client portal coming soon" : "Waiting for access"}>
-      <p>{me.role === "client"
-        ? "Your account is set up. The client portal isn't open yet — we'll let you know when it is."
-        : <>You're signed in as <b>{me.email}</b>, but this account hasn't been given access yet. Ask a Best 3PL admin to turn it on.</>}</p>
+    <Gate title="Waiting for access">
+      <p>You're signed in as <b>{me.email}</b>, but this account hasn't been given access yet. Ask a Best 3PL admin to turn it on.</p>
       <button onClick={signOut} className="btn ghost"><LogOut size={15} /> Sign out</button>
     </Gate>
   );
@@ -246,7 +261,7 @@ export default function App() {
   const ctx = {
     me, isAdmin, clients, jobs, team, invoices, settings, billingReady, who, refresh,
     upsertClient, deleteClient, upsertJob, deleteJob, createInvoice, updateInvoice, deleteInvoice,
-    openInvoiceFile, saveSettings, setMe, signOut,
+    openInvoiceFile, saveSettings, setMe, signOut, deliveries, messages, invites, notifications, portalReady, markReceived,
   };
   const toBill = jobs.filter((j) => j.status === "completed" && j.billingStatus !== "invoiced");
   let seen = recall("billing_seen");
@@ -264,16 +279,19 @@ export default function App() {
   else if (p0 === "clients" && p1) page = <ClientDetail ctx={ctx} client={clients.find((c) => c.id === p1)} />;
   else if (p0 === "clients") page = <ClientsPage ctx={ctx} />;
   else if (p0 === "billing" && isAdmin) page = <BillingPage ctx={ctx} tab={p1 || "ready"} toBill={toBill} />;
+  else if (p0 === "requests") page = <RequestsPage ctx={ctx} tab={p1 || "jobs"} />;
+  else if (p0 === "inbox") page = <div><PageHead title="Notifications" sub="These also go to your email." /><NotificationsList notifications={notifications} onChanged={refresh} /></div>;
   else if (p0 === "settings") page = <SettingsPage ctx={ctx} tab={p1 || "account"} />;
   else page = <Empty>That page isn't available. <a href="#/">Go to the dashboard</a></Empty>;
 
   return (
     <div className="shell">
-      <Sidebar route={route} me={me} isAdmin={isAdmin} toBill={toBill.length} hasNew={newToBill > 0} onLogout={signOut} />
+      <Sidebar route={route} me={me} isAdmin={isAdmin} toBill={toBill.length} hasNew={newToBill > 0} onLogout={signOut}
+        requests={jobs.filter(isRequest).length + deliveries.filter((d) => d.status === "expected").length} unread={notifications.filter((n) => !n.read_at).length} />
       <div className="main">
         {saveErr && <div className="banner err">{saveErr} <button onClick={() => setSaveErr("")} className="link red" style={{ marginLeft: 8, textDecoration: "underline" }}>Dismiss</button></div>}
         {loadErr && loaded && <div className="banner warn">Couldn't refresh from the database just now. You may be looking at older data — check your connection.</div>}
-        <main className="page">{page}</main>
+        <main className="page" key={(p0 || "") + (p1 || "")}>{page}</main>
       </div>
     </div>
   );
@@ -313,44 +331,15 @@ function Login({ onSignedIn }) {
   );
 }
 
-function PasswordForm({ me, onDone }) {
-  const [a, setA] = useState("");
-  const [b, setB] = useState("");
-  const [err, setErr] = useState("");
-  const [busy, setBusy] = useState(false);
-  const save = async () => {
-    if (busy) return;
-    if (a.length < 8) { setErr("Use at least 8 characters."); return; }
-    if (a !== b) { setErr("Those two passwords don't match."); return; }
-    setBusy(true); setErr("");
-    const { error } = await sb.auth.updateUser({ password: a });
-    if (error) { setBusy(false); setErr("Couldn't set that password — " + error.message); return; }
-    const { error: e2 } = await sb.from("profiles").update({ must_change_password: false }).eq("id", me.id);
-    setBusy(false);
-    if (e2) { setErr("Password changed, but couldn't finish — " + e2.message); return; }
-    setA(""); setB("");
-    onDone();
-  };
-  const onKey = (e) => e.key === "Enter" && save();
-  return (
-    <div className="stack" style={{ gap: 12 }}>
-      <Field label="New password"><input className="input" type="password" autoComplete="new-password" value={a} onChange={(e) => { setA(e.target.value); setErr(""); }} onKeyDown={onKey} placeholder="At least 8 characters" /></Field>
-      <Field label="New password again"><input className="input" type="password" autoComplete="new-password" value={b} onChange={(e) => { setB(e.target.value); setErr(""); }} onKeyDown={onKey} /></Field>
-      {err && <div style={{ color: "var(--red)", fontSize: 13 }}>{err}</div>}
-      <div><button onClick={save} disabled={busy} className="btn primary"><KeyRound size={15} /> {busy ? "Saving…" : "Save password"}</button></div>
-    </div>
-  );
-}
-
 /* ---- navigation: sidebar on wide screens, top bar + tab bar on phones -------- */
-function Sidebar({ route, me, isAdmin, toBill, hasNew, onLogout }) {
+function Sidebar({ route, me, isAdmin, toBill, hasNew, onLogout, requests, unread }) {
   const cur = route[0] || "";
   const items = [
-    ["", "#/", LayoutDashboard, "Dashboard", "Home"],
-    ["jobs", "#/jobs", ClipboardList, "Jobs", "Jobs"],
-    ["clients", "#/clients", Building2, "Clients", "Clients"],
-    ...(isAdmin ? [["billing", "#/billing", Receipt, "Billing", "Billing"]] : []),
-    ["settings", "#/settings", SettingsIcon, "Settings", "Settings"],
+    ["", "#/", LayoutDashboard, "Dashboard", "Home", 0],
+    ["jobs", "#/jobs", ClipboardList, "Jobs", "Jobs", 0],
+    ["requests", "#/requests", Inbox, "Requests", "Requests", requests],
+    ["clients", "#/clients", Building2, "Clients", "Clients", 0],
+    ...(isAdmin ? [["billing", "#/billing", Receipt, "Billing", "Billing", toBill]] : []),
   ];
   const name = me.full_name || me.email;
   const initials = name.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
@@ -360,18 +349,23 @@ function Sidebar({ route, me, isAdmin, toBill, hasNew, onLogout }) {
       <div><b>Best 3PL</b><small>Jobs & billing</small></div>
     </a>
   );
+  const link = (key, href, Icon, label, n, size = 18) => (
+    <a key={key} href={href} className={cur === key ? "on" : ""} aria-current={cur === key ? "page" : undefined}>
+      <Icon size={size} />{label}
+      {n > 0 && <span className="count">{n}</span>}
+      {key === "billing" && hasNew && <span className="dot" title="New since you last opened Billing" />}
+    </a>
+  );
   return (
     <>
       <aside className="side">
         {brand}
         <a href="#/jobs/new" className="btn primary side-new"><Plus size={16} /> New Job</a>
         <nav className="nav" aria-label="Main">
-          {items.map(([key, href, Icon, label]) => (
-            <a key={key} href={href} className={cur === key ? "on" : ""} aria-current={cur === key ? "page" : undefined}>
-              <Icon size={18} />{label}
-              {key === "billing" && toBill > 0 && <><span className="count" title={`${toBill} ready to bill`}>{toBill}</span>{hasNew && <span className="dot" title="New since you last opened Billing" />}</>}
-            </a>
-          ))}
+          {items.map(([key, href, Icon, label, , n]) => link(key, href, Icon, label, n))}
+          <div style={{ height: 10 }} />
+          {link("inbox", "#/inbox", Bell, "Notifications", unread)}
+          {link("settings", "#/settings", SettingsIcon, "Settings", 0)}
         </nav>
         <div className="side-foot">
           <div className="avatar" aria-hidden="true">{initials}</div>
@@ -381,13 +375,15 @@ function Sidebar({ route, me, isAdmin, toBill, hasNew, onLogout }) {
       </aside>
       <header className="topbar">
         {brand}
+        <a href="#/inbox" className="bell" aria-label={`Notifications${unread ? `, ${unread} unread` : ""}`}><Bell size={18} />{unread > 0 && <span className="count">{unread}</span>}</a>
+        <a href="#/settings" className="bell" aria-label="Settings"><SettingsIcon size={18} /></a>
         <a href="#/jobs/new" className="plus" aria-label="New job"><Plus size={20} /></a>
       </header>
       <nav className="tabbar" aria-label="Main">
-        {items.map(([key, href, Icon, , short]) => (
+        {items.map(([key, href, Icon, , short, n]) => (
           <a key={key} href={href} className={cur === key ? "on" : ""} aria-current={cur === key ? "page" : undefined}>
             <Icon size={22} />{short}
-            {key === "billing" && toBill > 0 && <span className="count">{toBill}</span>}
+            {n > 0 && <span className="count">{n}</span>}
           </a>
         ))}
       </nav>
@@ -414,7 +410,7 @@ const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); retur
 function Dashboard({ ctx, toBill, newToBill }) {
   const { jobs, clients, me, isAdmin } = ctx;
   const [vol, setVol] = useState("units");
-  const open = jobs.filter((j) => j.status === "in_progress").sort((a, b) => (a.jobDate < b.jobDate ? 1 : -1));
+  const open = jobs.filter(isOpen).sort((a, b) => (a.jobDate < b.jobDate ? 1 : -1));
   const month = today().slice(0, 7);
   const doneMonth = jobs.filter((j) => j.status === "completed" && (j.completedAt || "").slice(0, 7) === month);
   const since30 = daysAgo(30);
@@ -459,6 +455,18 @@ function Dashboard({ ctx, toBill, newToBill }) {
         title={`${hello}${first ? ", " + first : ""}`}
         sub={new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
       />
+
+      {jobs.some(isRequest) && (
+        <div className="card accent">
+          <div className="card-h" style={{ marginBottom: 0 }}>
+            <div>
+              <h2 className="row" style={{ gap: 8 }}><Inbox size={17} /> {jobs.filter(isRequest).length} job request{jobs.filter(isRequest).length === 1 ? "" : "s"} waiting</h2>
+              <div className="sub">Clients are waiting to hear back.</div>
+            </div>
+            <a href="#/requests" className="btn primary sm">Review Requests</a>
+          </div>
+        </div>
+      )}
 
       {isAdmin && toBill.length > 0 && (
         <div className="card accent">
@@ -520,7 +528,7 @@ function Dashboard({ ctx, toBill, newToBill }) {
                     <div className="t">{cname(j.clientId)}{j.reference && <span className="muted" style={{ fontWeight: 500 }}> · {j.reference}</span>}</div>
                     <div className="s" style={{ marginTop: 5 }}><ServiceChips job={j} /></div>
                   </div>
-                  <div className="small muted num" style={{ whiteSpace: "nowrap" }}>{fmtShort(j.jobDate)}</div>
+                  <div className="stack" style={{ gap: 4, alignItems: "flex-end" }}>{j.status !== "in_progress" && <StatusBadge status={j.status} />}<span className="small muted num" style={{ whiteSpace: "nowrap" }}>{fmtShort(j.jobDate)}</span></div>
                 </a>
               ))}
             </div>
@@ -573,7 +581,8 @@ function JobsPage({ ctx }) {
   const list = useMemo(() => {
     const term = q.trim().toLowerCase();
     return jobs.filter((j) => {
-      if (status === "in_progress" && j.status !== "in_progress") return false;
+      if (status === "in_progress" && !isOpen(j)) return false;
+      if (status === "requested" && !isRequest(j)) return false;
       if (status === "completed" && j.status !== "completed") return false;
       if (status === "tobill" && !(j.status === "completed" && j.billingStatus !== "invoiced")) return false;
       if (status === "invoiced" && j.billingStatus !== "invoiced") return false;
@@ -590,7 +599,7 @@ function JobsPage({ ctx }) {
     }).sort((a, b) => (a.jobDate === b.jobDate ? ((a.createdAt || "") < (b.createdAt || "") ? 1 : -1) : (a.jobDate < b.jobDate ? 1 : -1)));
   }, [jobs, q, status, svc, client, cmap, imap]);
 
-  const statusOpts = [["all", "All"], ["in_progress", "In progress"], ["completed", "Completed"]];
+  const statusOpts = [["all", "All"], ["requested", "Requests"], ["in_progress", "Open"], ["completed", "Completed"]];
   if (isAdmin) statusOpts.push(["tobill", "To bill"], ["invoiced", "Invoiced"]);
 
   return (
@@ -648,16 +657,23 @@ function JobsPage({ ctx }) {
 
 /* ---- job detail ----------------------------------------------------------- */
 function JobDetail({ ctx, job }) {
-  const { clients, invoices, isAdmin, who, upsertJob, deleteJob, settings, openInvoiceFile } = ctx;
+  const { clients, invoices, isAdmin, who, upsertJob, deleteJob, settings, openInvoiceFile, team, messages, deliveries, portalReady } = ctx;
   const [confirmDel, setConfirmDel] = useState(false);
   const [confirmReopen, setConfirmReopen] = useState(false);
+  const [declining, setDeclining] = useState(false);
   const [billing, setBilling] = useState(false);
+  const [addDelivery, setAddDelivery] = useState(false);
   const [email, setEmail] = useState("idle");
+  const [note, setNote] = useState(job?.customerNote || "");
+  const [noteSaved, setNoteSaved] = useState(false);
+  useEffect(() => { setNote(job?.customerNote || ""); }, [job?.id, job?.customerNote]);
   if (!job) return <Empty>That job wasn't found. It may have been deleted. <a href="#/jobs">See all jobs</a></Empty>;
   const client = clients.find((c) => c.id === job.clientId);
   const cname = clientLabel(client);
   const invoice = invoices.find((i) => i.id === job.invoiceId);
   const billTo = settings?.billing_emails || "";
+  const portalUsers = team.filter((p) => p.role === "client" && p.client_id === job.clientId);
+  const jobDeliveries = deliveries.filter((d) => d.jobId === job.id);
 
   const sendEmail = async (target) => {
     setEmail("sending");
@@ -669,12 +685,16 @@ function JobDetail({ ctx, job }) {
     const saved = await upsertJob({ ...job, status: "completed", completedAt: today() });
     if (saved) sendEmail(saved);
   };
-  const reopen = async () => { setConfirmReopen(false); await upsertJob({ ...job, status: "in_progress", completedAt: null }); };
+  const setStatus = (status) => upsertJob({ ...job, status, completedAt: null });
+  const reopen = async () => { setConfirmReopen(false); await setStatus("in_progress"); };
+  const saveNote = async () => { const ok = await upsertJob({ ...job, customerNote: note.trim() }); if (ok) setNoteSaved(true); };
 
   const services = jobServices(job);
   const trail = [
-    job.legacyId ? ["Brought over", "from the old portal"] : [who(job.createdBy) || "—", `logged this job${job.createdAt ? " " + fmtDate(dateOf(job.createdAt)) : ""}`],
-    job.updatedBy && job.updatedBy !== job.createdBy && job.updatedAt && [who(job.updatedBy), `last edited ${fmtDate(dateOf(job.updatedAt))}`],
+    job.legacyId ? ["Brought over", "from the old portal"]
+      : job.requestedBy ? [who(job.requestedBy) || "The client", `requested this job${job.createdAt ? " " + fmtDate(dateOf(job.createdAt)) : ""}`]
+      : [who(job.createdBy) || "—", `logged this job${job.createdAt ? " " + fmtDate(dateOf(job.createdAt)) : ""}`],
+    job.updatedBy && job.updatedBy !== job.createdBy && job.updatedAt && [who(job.updatedBy), `last updated ${fmtDate(dateOf(job.updatedAt))}`],
     job.status === "completed" && [who(job.completedBy) || "—", `completed it ${fmtDate(job.completedAt)}`],
   ].filter(Boolean);
 
@@ -685,11 +705,11 @@ function JobDetail({ ctx, job }) {
         title={<span className="row" style={{ gap: 12 }}>{client ? <a href={`#/clients/${client.id}`} style={{ color: "inherit", textDecoration: "none" }}>{cname}</a> : cname} <StatusBadge status={job.status} /></span>}
         sub={`${fmtDate(job.jobDate)}${job.reference ? " · " + job.reference : ""}`}
         actions={<>
-          {job.status === "in_progress"
-            ? <button onClick={complete} className="btn success"><CheckCircle2 size={16} /> Mark complete</button>
-            : <button onClick={() => setConfirmReopen(true)} className="btn ghost"><RotateCcw size={14} /> Reopen</button>}
+          {isRequest(job) && <><button onClick={() => setStatus("accepted")} className="btn success"><ThumbsUp size={15} /> Accept</button><button onClick={() => setDeclining(true)} className="btn ghost"><XCircle size={15} /> Decline</button></>}
+          {isOpen(job) && <button onClick={complete} className="btn success"><CheckCircle2 size={16} /> Mark Complete</button>}
+          {(job.status === "completed" || job.status === "declined") && <button onClick={() => setConfirmReopen(true)} className="btn ghost"><RotateCcw size={14} /> Reopen</button>}
           <a href={`#/jobs/${job.id}/edit`} className="btn ghost"><Pencil size={14} /> Edit</a>
-          <button onClick={() => setConfirmDel(true)} className="btn ghost" style={{ color: "var(--red)" }}><Trash2 size={14} /></button>
+          <button onClick={() => setConfirmDel(true)} className="btn ghost" style={{ color: "var(--red)" }} aria-label="Delete job"><Trash2 size={14} /></button>
         </>}
       />
 
@@ -697,31 +717,57 @@ function JobDetail({ ctx, job }) {
         <div className={"note " + (email === "failed" ? "amber" : "green")} style={{ marginBottom: 14 }}>
           {email === "sending" && <>Letting billing know{billTo ? ` (${billTo})` : ""}…</>}
           {email === "sent" && <>Billing{billTo ? ` (${billTo})` : ""} was emailed. {isAdmin ? "It's also waiting in Billing." : "It's now in the billing queue."}</>}
-          {email === "failed" && (() => { const m = buildEmail(job, cname); return <>The automatic email didn't go through, but the job is in the billing queue. <a href={mailtoLink(billTo.split(",")[0].trim(), m.subject, m.body)} style={{ color: "var(--amber)", fontWeight: 700 }}>Send the email yourself</a> if you want to.</>; })()}
+          {email === "failed" && (() => { const m = buildEmail(job, cname); return <>The billing email didn't go through, but the job is in the billing queue. {billTo && <><a href={mailtoLink(billTo.split(",")[0].trim(), m.subject, m.body)} style={{ fontWeight: 700 }}>Send the email yourself</a> if you want to.</>}</>; })()}
         </div>
       )}
 
       <div className="grid g-main">
         <div className="stack">
+          {(job.requestedBy || job.requestNote || job.neededBy) && (
+            <div className={"card" + (isRequest(job) ? " accent" : "")}>
+              <div className="card-h"><div><h2>{isRequest(job) ? "Job request from the client" : "Requested by the client"}</h2><div className="sub">{who(job.requestedBy) || "Client"}{job.neededBy && ` · needed by ${fmtDate(job.neededBy)}`}</div></div></div>
+              {job.requestNote ? <div className="quote">{job.requestNote}</div> : <div className="small muted">No note was added.</div>}
+              {isRequest(job) && <div className="small muted" style={{ marginTop: 10 }}>Accept to add it to open jobs, or decline with a note. The client is notified either way.</div>}
+            </div>
+          )}
           <div className="card">
             <div className="card-h"><div><h2>Services & billable detail</h2><div className="sub">{services.length ? services.length + " service" + (services.length === 1 ? "" : "s") + " on this job" : "No services tagged yet"}</div></div></div>
             {services.length === 0 && <div className="muted small">Nothing was ticked when this job was logged. <a href={`#/jobs/${job.id}/edit`}>Add services</a></div>}
-            {job.prep.on && <SvcBlock icon={<Package size={16} />} title="Prep" tag={PREP_LABEL[job.prep.type]} rows={[["Prep type", PREP_SHORT[job.prep.type]], ["Units prepped", num(job.prep.units)], ["Pallets used", num(job.prep.pallets)]]} />}
-            {job.cross.on && <SvcBlock icon={<ArrowLeftRight size={16} />} title="Cross docking" rows={[["Pallets", num(job.cross.pallets)], ["Items", num(job.cross.items)], ["Forwarded to", job.cross.destination]]} />}
-            {job.sanit.on && <SvcBlock icon={<Recycle size={16} />} title="Sanitization" rows={[["Units sanitized", num(job.sanit.units)]]} />}
-            {job.storage.on && <SvcBlock icon={<Warehouse size={16} />} title="Storage" rows={[["Pallets stored", num(job.storage.pallets)], ["Items stored", num(job.storage.items)], ["Start date", job.storage.startDate ? fmtDate(job.storage.startDate) : ""]]} />}
-            {job.freight.on && <FreightBlock freight={job.freight} />}
-            {job.labor.on && <SvcBlock icon={<Hammer size={16} />} title="Labor" rows={[["Boxes made", num(job.labor.boxes)], ["Other labor", job.labor.otherDesc], ["Hours", num(job.labor.otherHours)], ["Labor cost", job.labor.otherCost !== "" ? money(job.labor.otherCost) : ""]]} />}
+            <ServiceDetail job={job} />
           </div>
           {job.notes && (
             <div className="card">
-              <div className="card-h"><h2>Notes / problems</h2></div>
-              <div style={{ whiteSpace: "pre-wrap", fontSize: 14, lineHeight: 1.55 }}>{job.notes}</div>
+              <div className="card-h"><div><h2>Internal notes</h2><div className="sub">Team only. Customers never see this.</div></div></div>
+              <div style={{ whiteSpace: "pre-wrap", fontSize: 14.5, lineHeight: 1.55 }}>{job.notes}</div>
+            </div>
+          )}
+          {portalReady && (
+            <div className="card">
+              <div className="card-h"><div><h2>Conversation with the customer</h2><div className="sub">{portalUsers.length ? "The customer sees these messages on their order." : "This client has no portal login yet."}</div></div></div>
+              {portalUsers.length ? <Thread messages={messages} clientId={job.clientId} jobId={job.id} meIsTeam onSent={ctx.refresh} emptyText="No messages on this job yet." />
+                : <a href={`#/clients/${job.clientId}`} className="link">Invite them from their client profile</a>}
             </div>
           )}
         </div>
 
         <div className="stack">
+          {portalReady && isOpen(job) && (
+            <div className="card">
+              <div className="card-h"><h2>Status</h2></div>
+              <Seg value={job.status} onChange={setStatus} options={[["accepted", "Accepted"], ["in_progress", "In Progress"], ["on_hold", "On Hold"]]} />
+              <div className="small muted" style={{ marginTop: 8 }}>{portalUsers.length ? "The customer is notified when this changes." : "Completed and invoiced are set automatically."}</div>
+            </div>
+          )}
+          {portalReady && (
+            <div className="card">
+              <div className="card-h"><div><h2>Note to customer</h2><div className="sub">Shown on their order. They're notified when it changes.</div></div></div>
+              <textarea className="input" value={note} maxLength={2000} onChange={(e) => { setNote(e.target.value); setNoteSaved(false); }} placeholder={job.status === "on_hold" ? "Why it's on hold, and what happens next" : "An update the customer should see"} style={{ minHeight: 70 }} />
+              <div className="row" style={{ marginTop: 10 }}>
+                <button className="btn primary sm" disabled={note.trim() === (job.customerNote || "")} onClick={saveNote}>Save Note</button>
+                {noteSaved && note.trim() === (job.customerNote || "") && <span className="small muted">Saved.</span>}
+              </div>
+            </div>
+          )}
           {isAdmin && job.status === "completed" && (
             <div className="card">
               <div className="card-h"><h2>Billing</h2><BillingBadge job={job} invoice={invoice} /></div>
@@ -734,15 +780,23 @@ function JobDetail({ ctx, job }) {
                   </div>
                   <div className="row">
                     {invoice?.filePath && <button className="btn ghost sm" onClick={() => openInvoiceFile(invoice)}><FileText size={14} /> Open PDF</button>}
-                    <a className="btn ghost sm" href={`#/billing/invoices?open=${job.invoiceId}`}>View invoice</a>
+                    <a className="btn ghost sm" href={`#/billing/invoices?open=${job.invoiceId}`}>View Invoice</a>
                   </div>
                 </div>
               ) : ctx.billingReady ? (
                 <div className="stack" style={{ gap: 10 }}>
                   <div className="small muted">Completed and waiting to be billed. Bill it in QuickBooks, then record the invoice here.</div>
-                  <div><button className="btn primary" onClick={() => setBilling(true)}><Receipt size={15} /> Mark as invoiced</button></div>
+                  <div><button className="btn primary" onClick={() => setBilling(true)}><Receipt size={15} /> Mark as Invoiced</button></div>
                 </div>
               ) : <div className="small muted">Run the billing database update to start tracking invoices (Settings → Data).</div>}
+            </div>
+          )}
+          {portalReady && (jobDeliveries.length > 0 || isOpen(job)) && (
+            <div className="card">
+              <div className="card-h"><h2>Deliveries</h2><button className="btn ghost sm" onClick={() => setAddDelivery(true)}><Plus size={14} /> Add</button></div>
+              {jobDeliveries.length === 0 ? <div className="small muted">No inbound deliveries linked to this job.</div> : (
+                <div className="stack" style={{ gap: 12 }}>{jobDeliveries.map((d) => <DeliveryItem key={d.id} d={d} ctx={ctx} />)}</div>
+              )}
             </div>
           )}
           <div className="card">
@@ -754,8 +808,8 @@ function JobDetail({ ctx, job }) {
           {client && (
             <div className="card">
               <div className="card-h"><h2>Client</h2><a href={`#/clients/${client.id}`} className="link">Profile</a></div>
-              <div className="stack" style={{ gap: 8, fontSize: 13.5 }}>
-                <div className="strong" style={{ fontWeight: 700 }}>{cname}</div>
+              <div className="stack" style={{ gap: 8, fontSize: 14 }}>
+                <div style={{ fontWeight: 600 }}>{cname}</div>
                 {client.name && <div className="row muted" style={{ gap: 6 }}><User size={13} /> {client.name}</div>}
                 {client.phone && <div className="row muted" style={{ gap: 6 }}><Phone size={13} /> {client.phone}</div>}
                 {client.email && <div className="row muted" style={{ gap: 6 }}><Mail size={13} /> {client.email}</div>}
@@ -766,9 +820,11 @@ function JobDetail({ ctx, job }) {
       </div>
 
       {billing && <InvoiceModal ctx={ctx} clientId={job.clientId} jobIds={[job.id]} onClose={() => setBilling(false)} />}
+      {addDelivery && <DeliveryModal clientId={job.clientId} jobs={ctx.jobs} clients={clients} defaultJobId={job.id} onClose={() => setAddDelivery(false)} onSaved={ctx.refresh} />}
+      {declining && <DeclineModal job={job} onClose={() => setDeclining(false)} onDecline={async (text) => { await upsertJob({ ...job, status: "declined", customerNote: text, completedAt: null }); setDeclining(false); }} />}
       {confirmReopen && (
         <Modal onClose={() => setConfirmReopen(false)} title="Reopen this job?">
-          <p className="muted" style={{ margin: 0, fontSize: 14 }}>It goes back to in progress{job.billingStatus === "invoiced" ? ". It stays linked to its invoice." : " and leaves the billing queue until it's completed again."}</p>
+          <p className="muted" style={{ margin: 0, fontSize: 14 }}>It goes back to in progress{job.billingStatus === "invoiced" ? ". It stays linked to its invoice." : job.status === "completed" ? " and leaves the billing queue until it's completed again." : "."}</p>
           <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn ghost" onClick={() => setConfirmReopen(false)}>Cancel</button><button className="btn primary" onClick={reopen}>Reopen</button></div>
         </Modal>
       )}
@@ -776,7 +832,7 @@ function JobDetail({ ctx, job }) {
         <Modal onClose={() => setConfirmDel(false)} title="Delete this job?">
           <p className="muted" style={{ margin: 0, fontSize: 14 }}>This can't be undone.</p>
           <div className="row" style={{ justifyContent: "flex-end" }}>
-            <button onClick={() => setConfirmDel(false)} className="btn ghost">Keep job</button>
+            <button onClick={() => setConfirmDel(false)} className="btn ghost">Keep Job</button>
             <button onClick={() => { deleteJob(job.id); go("/jobs"); }} className="btn danger">Delete</button>
           </div>
         </Modal>
@@ -784,34 +840,185 @@ function JobDetail({ ctx, job }) {
     </div>
   );
 }
-const dateOf = (ts) => (typeof ts === "string" ? ymd(new Date(ts)) : typeof ts === "number" ? ymd(new Date(ts)) : "");
 
-function SvcBlock({ icon, title, tag, rows }) {
-  const shown = rows.filter(([, v]) => v !== "" && v != null);
+function DeclineModal({ job, onClose, onDecline }) {
+  const [text, setText] = useState(job.customerNote || "");
+  const [busy, setBusy] = useState(false);
   return (
-    <div className="svc-block">
-      <h3><span style={{ color: "var(--brand)" }}>{icon}</span>{title}{tag && <span className="chip" style={{ marginLeft: 4 }}>{tag}</span>}</h3>
-      {shown.length === 0 ? <div className="small muted">Included — no quantities entered.</div> : (
-        <div className="kv">{shown.map(([k, v]) => <div key={k}><span>{k}</span><b>{typeof v === "number" ? fmtNum(v) : v}</b></div>)}</div>
-      )}
+    <Modal onClose={onClose} title="Decline this request?">
+      <p className="muted" style={{ margin: 0, fontSize: 14 }}>The client is notified. Add a short note so they know why, or what to do instead.</p>
+      <Field label="Note to customer"><textarea className="input" autoFocus value={text} maxLength={2000} onChange={(e) => setText(e.target.value)} placeholder="e.g. We can't take this before the 15th. Can we schedule it for the following week?" /></Field>
+      <div className="row" style={{ justifyContent: "flex-end" }}>
+        <button className="btn ghost" onClick={onClose}>Cancel</button>
+        <button className="btn danger" disabled={busy} onClick={async () => { setBusy(true); await onDecline(text.trim()); }}>{busy ? "Declining…" : "Decline Request"}</button>
+      </div>
+    </Modal>
+  );
+}
+
+function DeliveryItem({ d, ctx, showClient }) {
+  const client = ctx.clients.find((c) => c.id === d.clientId);
+  const job = d.jobId && ctx.jobs.find((j) => j.id === d.jobId);
+  return (
+    <div className="row" style={{ justifyContent: "space-between", flexWrap: "nowrap", alignItems: "flex-start" }}>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontWeight: 600 }}>
+          {showClient && <><a href={`#/clients/${d.clientId}`} style={{ color: "inherit", textDecoration: "none" }}>{clientLabel(client)}</a> · </>}
+          {d.status === "received" ? "Received" + (d.receivedAt ? " " + fmtShort(dateOf(d.receivedAt)) : "") : d.expectedDate ? "Expected " + fmtShort(d.expectedDate) : "Date not set"}
+        </div>
+        <div className="small muted">{deliveryLine(d)}</div>
+        {d.notes && <div className="small muted">{d.notes}</div>}
+        {showClient && job && <a className="link small" href={`#/jobs/${job.id}`}>For job {job.reference || fmtShort(job.jobDate)}</a>}
+      </div>
+      {d.status === "expected"
+        ? <button className="btn ghost sm" onClick={() => ctx.markReceived(d)}><PackageCheck size={14} /> Received</button>
+        : <span className={"badge " + (d.status === "received" ? "green" : "gray")}>{d.status === "received" ? "Received" : "Cancelled"}</span>}
     </div>
   );
 }
-function FreightBlock({ freight }) {
-  const trucks = freightTrucks(freight).filter((t) => t.fba || t.cost || t.pallets);
-  const t = freightTotals(freight);
+
+/* ---- requests: job requests, deliveries, sign-up links ------------------------- */
+function RequestsPage({ ctx, tab }) {
+  const { jobs, clients, deliveries, invites, portalReady, upsertJob, team } = ctx;
+  const [adding, setAdding] = useState(false);
+  const [inviting, setInviting] = useState(false);
+  const cmap = useMemo(() => Object.fromEntries(clients.map((c) => [c.id, c])), [clients]);
+  if (!portalReady) return (
+    <div><PageHead title="Requests" />
+      <div className="note amber">The client portal needs one database update before it can be used. In Supabase, open SQL Editor, paste the contents of <b>supabase/update-client-portal.sql</b>, and click Run. Then reload this page.</div>
+    </div>
+  );
+  const requests = jobs.filter(isRequest).sort((a, b) => ((a.createdAt || "") < (b.createdAt || "") ? -1 : 1));
+  const expected = deliveries.filter((d) => d.status === "expected").sort((a, b) => ((a.expectedDate || "9") < (b.expectedDate || "9") ? -1 : 1));
+  const received = deliveries.filter((d) => d.status === "received").sort((a, b) => ((a.receivedAt || "") < (b.receivedAt || "") ? 1 : -1)).slice(0, 20);
+  const openInvites = invites.filter((i) => !i.used_at && new Date(i.expires_at) > new Date());
+  const cur = ["jobs", "deliveries", "invites"].includes(tab) ? tab : "jobs";
   return (
-    <div className="svc-block">
-      <h3><span style={{ color: "var(--brand)" }}><Truck size={16} /></span>Freight<span className="small muted" style={{ fontWeight: 500, marginLeft: "auto" }}>{t.count} truck{t.count === 1 ? "" : "s"} · {fmtNum(t.pallets)} pallets · {money(t.cost)}</span></h3>
-      {trucks.length === 0 ? <div className="small muted">Included — no trucks entered.</div> : (
-        <table className="tbl" style={{ fontSize: 13 }}>
-          <thead><tr><th>#</th><th>FBA number</th><th className="r">Pallets</th><th className="r">Cost</th></tr></thead>
-          <tbody>{trucks.map((x, i) => <tr key={x.id || i}><td className="mono">{i + 1}</td><td className="mono">{x.fba || "—"}</td><td className="r num">{num(x.pallets) === "" ? "—" : x.pallets}</td><td className="r num">{money(x.cost)}</td></tr>)}</tbody>
-        </table>
+    <div>
+      <PageHead title="Requests" sub="Job requests and delivery alerts from clients, and their sign-up links."
+        actions={cur === "deliveries" ? <button className="btn primary" onClick={() => setAdding(true)}><Plus size={16} /> Add Delivery</button>
+          : cur === "invites" ? <button className="btn primary" onClick={() => setInviting(true)}><Link2 size={16} /> New Sign-Up Link</button> : null} />
+      <div className="tabs">
+        <a href="#/requests" className={cur === "jobs" ? "on" : ""}>Job requests <span className="count">{requests.length}</span></a>
+        <a href="#/requests/deliveries" className={cur === "deliveries" ? "on" : ""}>Deliveries <span className="count">{expected.length}</span></a>
+        <a href="#/requests/invites" className={cur === "invites" ? "on" : ""}>Sign-up links <span className="count">{openInvites.length}</span></a>
+      </div>
+
+      {cur === "jobs" && (requests.length === 0 ? <Empty>No job requests waiting. When a client asks for a job, it shows up here.</Empty> : (
+        <div className="stack" style={{ gap: 12 }}>
+          {requests.map((j) => (
+            <div key={j.id} className="card">
+              <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+                <div style={{ minWidth: 0 }}>
+                  <a href={`#/jobs/${j.id}`} style={{ fontWeight: 600, fontSize: 16.5, color: "var(--ink)", textDecoration: "none" }}>{clientLabel(cmap[j.clientId])}{j.reference && <span className="muted" style={{ fontWeight: 400 }}> · {j.reference}</span>}</a>
+                  <div className="small muted" style={{ marginTop: 2 }}>Requested {fmtWhen(j.createdAt)}{ctx.who(j.requestedBy) && ` by ${ctx.who(j.requestedBy)}`}{j.neededBy && ` · needed by ${fmtShort(j.neededBy)}`}</div>
+                </div>
+                <div className="row">
+                  <a href={`#/jobs/${j.id}`} className="btn ghost sm">Review</a>
+                  <button className="btn success sm" onClick={() => upsertJob({ ...j, status: "accepted" })}><ThumbsUp size={14} /> Accept</button>
+                </div>
+              </div>
+              <div style={{ marginTop: 10 }}><ServiceChips job={j} empty="No services selected" /></div>
+              {j.requestNote && <div className="quote" style={{ marginTop: 10 }}>{j.requestNote}</div>}
+            </div>
+          ))}
+        </div>
+      ))}
+
+      {cur === "deliveries" && (
+        <div className="stack">
+          <div>
+            <div className="section-t">On the way</div>
+            {expected.length === 0 ? <Empty>No deliveries expected.</Empty> : <div className="card"><div className="stack" style={{ gap: 14 }}>{expected.map((d) => <DeliveryItem key={d.id} d={d} ctx={ctx} showClient />)}</div></div>}
+          </div>
+          {received.length > 0 && (
+            <div>
+              <div className="section-t">Recently received</div>
+              <div className="card"><div className="stack" style={{ gap: 14 }}>{received.map((d) => <DeliveryItem key={d.id} d={d} ctx={ctx} showClient />)}</div></div>
+            </div>
+          )}
+        </div>
       )}
+
+      {cur === "invites" && (
+        <div className="stack">
+          <div className="note tint">A sign-up link lets one person create a client login. They enter their name, business details and a password, and from then on only see their own company's orders. Links work once and expire after 14 days.</div>
+          {invites.length === 0 ? <Empty>No sign-up links yet.</Empty> : (
+            <div className="card flush"><div className="tbl-wrap">
+              <table className="tbl cards">
+                <thead><tr><th>For</th><th>Created</th><th>Status</th><th></th></tr></thead>
+                <tbody>
+                  {[...invites].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)).map((i) => {
+                    const live = !i.used_at && new Date(i.expires_at) > new Date();
+                    const usedBy = team.find((p) => p.id === i.used_by);
+                    return (
+                      <tr key={i.id}>
+                        <td><div className="strong">{i.client_id ? clientLabel(cmap[i.client_id]) : "New client"}</div>{i.label && <div className="small muted">{i.label}</div>}</td>
+                        <td className="small muted">{fmtWhen(i.created_at)}{ctx.who(i.created_by) && ` by ${ctx.who(i.created_by)}`}</td>
+                        <td>{i.used_at ? <span className="badge green">Used{usedBy ? ` by ${usedBy.full_name || usedBy.email}` : ""}</span> : live ? <span className="badge amber">Waiting · expires {fmtShort(dateOf(i.expires_at))}</span> : <span className="badge gray">Expired</span>}</td>
+                        <td className="r">{live && <InviteCopy token={i.token} />} <button className="link red" style={{ marginLeft: 10 }} onClick={async () => { await sb.from("client_invites").delete().eq("id", i.id); ctx.refresh(); }}>{live ? "Cancel" : "Remove"}</button></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div></div>
+          )}
+        </div>
+      )}
+      {adding && <DeliveryModal jobs={jobs} clients={[...clients].sort((a, b) => clientLabel(a).localeCompare(clientLabel(b)))} onClose={() => setAdding(false)} onSaved={ctx.refresh} />}
+      {inviting && <InviteModal ctx={ctx} onClose={() => setInviting(false)} />}
     </div>
   );
 }
+
+const inviteLink = (token) => `${window.location.origin}/#/join/${token}`;
+function InviteCopy({ token }) {
+  const [done, setDone] = useState(false);
+  return <button className="link" onClick={async () => { try { await navigator.clipboard.writeText(inviteLink(token)); setDone(true); } catch {} }}><Link2 size={14} /> {done ? "Copied" : "Copy link"}</button>;
+}
+
+function InviteModal({ ctx, clientId, onClose }) {
+  const { clients } = ctx;
+  const [cid, setCid] = useState(clientId || "");
+  const [label, setLabel] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [token, setToken] = useState("");
+  const create = async () => {
+    if (busy) return;
+    setBusy(true); setErr("");
+    const { data, error } = await sb.from("client_invites").insert({ client_id: cid || null, label: label.trim() }).select("token").single();
+    setBusy(false);
+    if (error) { setErr("Couldn't create the link — " + error.message); return; }
+    setToken(data.token); ctx.refresh();
+  };
+  if (token) return (
+    <Modal onClose={onClose} title="Sign-up link ready">
+      <p className="muted" style={{ margin: 0, fontSize: 14, lineHeight: 1.5 }}>Send this to the client. It works once and expires in 14 days. You'll be notified when they finish signing up.</p>
+      <CopyBlock text={`You're invited to the Best 3PL client portal, where you can request jobs, send delivery alerts and follow your orders.\n\nCreate your account here:\n${inviteLink(token)}`} />
+      <div className="row" style={{ justifyContent: "flex-end" }}><button className="btn primary" onClick={onClose}>Done</button></div>
+    </Modal>
+  );
+  return (
+    <Modal onClose={onClose} title="New sign-up link">
+      <Field label="Who is it for?" hint={cid ? "They'll see this client's existing job history once they sign up." : "They'll enter their own business details, and a new client is created."}>
+        <select className="input" value={cid} onChange={(e) => setCid(e.target.value)} disabled={!!clientId}>
+          <option value="">A new client</option>
+          {[...clients].sort((a, b) => clientLabel(a).localeCompare(clientLabel(b))).map((c) => <option key={c.id} value={c.id}>{clientLabel(c)}</option>)}
+        </select>
+      </Field>
+      <Field label="Reminder for you (optional)"><input className="input" value={label} maxLength={200} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Sent to Maria by email" /></Field>
+      {err && <div className="note red">{err}</div>}
+      <div className="row" style={{ justifyContent: "flex-end" }}>
+        <button className="btn ghost" onClick={onClose}>Cancel</button>
+        <button className="btn primary" disabled={busy} onClick={create}>{busy ? "Creating…" : "Create Link"}</button>
+      </div>
+    </Modal>
+  );
+}
+
+const dateOf = (ts) => (typeof ts === "string" ? ymd(new Date(ts)) : typeof ts === "number" ? ymd(new Date(ts)) : "");
 
 /* ---- job form --------------------------------------------------------------- */
 function JobForm({ ctx, existing }) {
@@ -822,11 +1029,6 @@ function JobForm({ ctx, existing }) {
   const [addingClient, setAddingClient] = useState(false);
   if (existing === undefined && window.location.hash.includes("/edit")) return <Empty>That job wasn't found.</Empty>;
   const set = (k, v) => setJ({ ...j, [k]: v });
-  const setIn = (sec, k, v) => setJ({ ...j, [sec]: { ...j[sec], [k]: v } });
-  const toggle = (sec) => setJ({ ...j, [sec]: { ...j[sec], on: !j[sec].on } });
-  const setTruck = (i, k, v) => setJ({ ...j, freight: { ...j.freight, trucks: j.freight.trucks.map((t, ti) => (ti === i ? { ...t, [k]: v } : t)) } });
-  const addTruck = () => setJ({ ...j, freight: { ...j.freight, trucks: [...j.freight.trucks, newTruck()] } });
-  const removeTruck = (i) => setJ({ ...j, freight: { ...j.freight, trucks: j.freight.trucks.filter((_, ti) => ti !== i) } });
   const valid = !!j.clientId;
   const cancelTo = existing ? `/jobs/${j.id}` : "/jobs";
   const save = async () => {
@@ -857,68 +1059,10 @@ function JobForm({ ctx, existing }) {
 
       <div className="section-t" style={{ marginTop: 22 }}>Services on this job</div>
 
-      <Svc icon={<Package size={18} />} title="Prep" subtitle={j.prep.on ? PREP_LABEL[j.prep.type] : "FNSKU / box labeling"} on={j.prep.on} onToggle={() => toggle("prep")}>
-        <Field label="Prep type">
-          <div className="choice">
-            <button type="button" className={j.prep.type === "amazon_walmart" ? "on" : ""} onClick={() => setIn("prep", "type", "amazon_walmart")}><b>Amazon / Walmart</b><span className="muted small">FNSKU label + box labels</span></button>
-            <button type="button" className={j.prep.type === "box_labels_only" ? "on" : ""} onClick={() => setIn("prep", "type", "box_labels_only")}><b>Box labels only</b><span className="muted small">No unit labeling</span></button>
-          </div>
-        </Field>
-        <div className="fields">
-          <NumField label="Units prepped" value={j.prep.units} onChange={(v) => setIn("prep", "units", v)} />
-          <NumField label="Pallets used (this order)" value={j.prep.pallets} onChange={(v) => setIn("prep", "pallets", v)} />
-        </div>
-      </Svc>
-
-      <Svc icon={<ArrowLeftRight size={18} />} title="Cross docking" subtitle="Held, then forwarded — no prep" on={j.cross.on} onToggle={() => toggle("cross")}>
-        <div className="fields">
-          <NumField label="Pallets" value={j.cross.pallets} onChange={(v) => setIn("cross", "pallets", v)} />
-          <NumField label="Items" value={j.cross.items} onChange={(v) => setIn("cross", "items", v)} />
-        </div>
-        <Field label="Forwarded to"><input className="input" value={j.cross.destination} onChange={(e) => setIn("cross", "destination", e.target.value)} placeholder="Destination" /></Field>
-      </Svc>
-
-      <Svc icon={<Recycle size={18} />} title="Sanitization" subtitle="Remove old labels, apply new" on={j.sanit.on} onToggle={() => toggle("sanit")}>
-        <NumField label="Units sanitized" value={j.sanit.units} onChange={(v) => setIn("sanit", "units", v)} />
-      </Svc>
-
-      <Svc icon={<Warehouse size={18} />} title="Storage" on={j.storage.on} onToggle={() => toggle("storage")}>
-        <div className="fields">
-          <NumField label="Pallets stored" value={j.storage.pallets} onChange={(v) => setIn("storage", "pallets", v)} />
-          <NumField label="Items stored" value={j.storage.items} onChange={(v) => setIn("storage", "items", v)} />
-          <Field label="Storage start date"><input className="input" type="date" value={j.storage.startDate} onChange={(e) => setIn("storage", "startDate", e.target.value)} /></Field>
-        </div>
-      </Svc>
-
-      <Svc icon={<Truck size={18} />} title="Freight" subtitle="One row per truck" on={j.freight.on} onToggle={() => toggle("freight")}>
-        {j.freight.trucks.map((t, i) => (
-          <div key={t.id} className="subcard">
-            <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-              <span className="mono" style={{ fontSize: 12, fontWeight: 700, color: "var(--brand)" }}>TRUCK {i + 1}</span>
-              {j.freight.trucks.length > 1 && <button onClick={() => removeTruck(i)} className="link red"><Trash2 size={13} /> Remove</button>}
-            </div>
-            <div className="fields">
-              <Field label="FBA number"><input className="input mono" value={t.fba} onChange={(e) => setTruck(i, "fba", e.target.value)} placeholder="FBA15ABC…" /></Field>
-              <NumField label="Cost ($)" value={t.cost} onChange={(v) => setTruck(i, "cost", v)} money />
-              <NumField label="Pallets" value={t.pallets} onChange={(v) => setTruck(i, "pallets", v)} />
-            </div>
-          </div>
-        ))}
-        <div><button onClick={addTruck} className="btn ghost sm"><Plus size={14} /> Add truck</button></div>
-        {j.freight.trucks.length > 1 && <div className="mono small muted">{freightTotals(j.freight).count} trucks · {freightTotals(j.freight).pallets} pallets · total {money(freightTotals(j.freight).cost)}</div>}
-      </Svc>
-
-      <Svc icon={<Hammer size={18} />} title="Labor" subtitle="Box making + any other 3PL labor" on={j.labor.on} onToggle={() => toggle("labor")}>
-        <NumField label="Boxes made" value={j.labor.boxes} onChange={(v) => setIn("labor", "boxes", v)} />
-        <Field label="Other labor — description"><input className="input" value={j.labor.otherDesc} onChange={(e) => setIn("labor", "otherDesc", e.target.value)} placeholder="Describe the work" /></Field>
-        <div className="fields">
-          <NumField label="Hours" value={j.labor.otherHours} onChange={(v) => setIn("labor", "otherHours", v)} />
-          <NumField label="Labor cost ($)" value={j.labor.otherCost} onChange={(v) => setIn("labor", "otherCost", v)} money />
-        </div>
-      </Svc>
+      <ServiceFields j={j} setJ={setJ} />
 
       <div className="card" style={{ marginTop: 14 }}>
-        <Field label="Notes / problems"><textarea className="input" value={j.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Anything billing or the team should know" /></Field>
+        <Field label="Internal notes / problems" hint="Only the team sees this. Customers never do."><textarea className="input" value={j.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Anything billing or the team should know" /></Field>
       </div>
 
       <div className="savebar">
@@ -930,19 +1074,6 @@ function JobForm({ ctx, existing }) {
     </div>
   );
 }
-function Svc({ icon, title, subtitle, on, onToggle, children }) {
-  return (
-    <div className={"svc" + (on ? " on" : "")}>
-      <button className="svc-h" onClick={onToggle} aria-expanded={on}>
-        <span className="ic">{icon}</span>
-        <span style={{ flex: 1 }}><b>{title}</b>{subtitle && <small>{subtitle}</small>}</span>
-        <span className="switch" />
-      </button>
-      {on && <div className="svc-b">{children}</div>}
-    </div>
-  );
-}
-
 /* ---- clients ---------------------------------------------------------------- */
 function ClientsPage({ ctx }) {
   const { clients, jobs, isAdmin } = ctx;
@@ -952,7 +1083,7 @@ function ClientsPage({ ctx }) {
     const m = {};
     for (const j of jobs) {
       const s = (m[j.clientId] ||= { total: 0, open: 0, toBill: 0, last: "" });
-      s.total++; if (j.status === "in_progress") s.open++;
+      s.total++; if (isOpen(j)) s.open++;
       if (j.status === "completed" && j.billingStatus !== "invoiced") s.toBill++;
       if ((j.jobDate || "") > s.last) s.last = j.jobDate;
     }
@@ -964,7 +1095,7 @@ function ClientsPage({ ctx }) {
 
   return (
     <div>
-      <PageHead title="Clients" sub={`${clients.length} client${clients.length === 1 ? "" : "s"}`} actions={<button onClick={() => setAdding(true)} className="btn primary"><Plus size={16} /> Add client</button>} />
+      <PageHead title="Clients" sub={`${clients.length} client${clients.length === 1 ? "" : "s"}`} actions={<>{ctx.portalReady && <a href="#/requests/invites" className="btn ghost"><Link2 size={15} /> Sign-Up Links</a>}<button onClick={() => setAdding(true)} className="btn primary"><Plus size={16} /> Add Client</button></>} />
       <div className="toolbar"><div className="search"><Search size={16} /><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, contact, email, phone" /></div></div>
       {clients.length === 0 ? <Empty>No clients yet. Add your first client to start logging jobs.</Empty> : list.length === 0 ? <Empty>No clients match that search.</Empty> : (
         <div className="card flush"><div className="tbl-wrap">
@@ -1022,19 +1153,22 @@ function ClientDetail({ ctx, client }) {
   const [tab, setTab] = useState("jobs");
   const [filter, setFilter] = useState("all");
   const [billSel, setBillSel] = useState(null);
+  const [inviting, setInviting] = useState(false);
   if (!client) return <Empty>That client wasn't found. <a href="#/clients">See all clients</a></Empty>;
+  const portalUsers = ctx.team.filter((p) => p.role === "client" && p.client_id === client.id);
+  const pendingInvites = ctx.invites.filter((i) => i.client_id === client.id && !i.used_at && new Date(i.expires_at) > new Date()).length;
   const mine = jobs.filter((j) => j.clientId === client.id).sort((a, b) => (a.jobDate < b.jobDate ? 1 : -1));
-  const open = mine.filter((j) => j.status === "in_progress");
+  const open = mine.filter(isOpen);
   const toBill = mine.filter((j) => j.status === "completed" && j.billingStatus !== "invoiced");
   const myInv = invoices.filter((i) => i.clientId === client.id).sort((a, b) => ((a.date || "") < (b.date || "") ? 1 : -1));
   const imap = Object.fromEntries(myInv.map((i) => [i.id, i]));
   const billedTotal = myInv.reduce((t, i) => t + (Number(i.amount) || 0), 0);
-  const shown = mine.filter((j) => filter === "all" || (filter === "tobill" ? (j.status === "completed" && j.billingStatus !== "invoiced") : j.status === filter));
+  const shown = mine.filter((j) => filter === "all" || (filter === "tobill" ? (j.status === "completed" && j.billingStatus !== "invoiced") : filter === "in_progress" ? isOpen(j) : j.status === filter));
   const monthly = lastMonths(6).map((m) => {
     const key = ymd(m).slice(0, 7);
     return { label: MONTHS[m.getMonth()], full: `${MONTHS[m.getMonth()]} ${m.getFullYear()}`, value: mine.filter((j) => (j.jobDate || "").slice(0, 7) === key).length };
   });
-  const filterOpts = [["all", "All"], ["in_progress", "In progress"], ["completed", "Completed"]];
+  const filterOpts = [["all", "All"], ["in_progress", "Open"], ["completed", "Completed"]];
   if (isAdmin) filterOpts.push(["tobill", "To bill"]);
 
   return (
@@ -1072,11 +1206,30 @@ function ClientDetail({ ctx, client }) {
           {isAdmin && <button onClick={() => setConfirmDel(true)} className="link red" style={{ marginTop: 16 }}><Trash2 size={13} /> Delete client</button>}
         </div>
       </div>
+      {ctx.portalReady && (
+        <div className="card" style={{ marginBottom: 18 }}>
+          <div className="card-h"><div><h2 className="row" style={{ gap: 8 }}><Globe size={17} /> Client portal access</h2><div className="sub">{portalUsers.length ? "People at this company who can sign in" : "Nobody at this company can sign in yet"}</div></div>
+            <button className="btn ghost sm" onClick={() => setInviting(true)}><Link2 size={14} /> Sign-Up Link</button></div>
+          {portalUsers.length > 0 && (
+            <div className="stack" style={{ gap: 10 }}>
+              {portalUsers.map((p) => (
+                <div key={p.id} className="row" style={{ justifyContent: "space-between" }}>
+                  <div><div style={{ fontWeight: 600 }}>{p.full_name || p.email}</div><div className="small muted">{p.email}</div></div>
+                  {isAdmin && <button className="link red" onClick={async () => { await sb.from("profiles").update({ role: "none" }).eq("id", p.id); ctx.refresh(); }}>Remove access</button>}
+                </div>
+              ))}
+            </div>
+          )}
+          {pendingInvites > 0 && <div className="small muted" style={{ marginTop: 10 }}>{pendingInvites} sign-up link{pendingInvites === 1 ? "" : "s"} waiting to be used. <a href="#/requests/invites">Manage links</a></div>}
+        </div>
+      )}
 
       <div className="tabs">
         <a href={null} className={tab === "jobs" ? "on" : ""} onClick={() => setTab("jobs")} style={{ cursor: "pointer" }}>Job history <span className="count">{mine.length}</span></a>
         {isAdmin && <a href={null} className={tab === "invoices" ? "on" : ""} onClick={() => setTab("invoices")} style={{ cursor: "pointer" }}>Invoices <span className="count">{myInv.length}</span></a>}
+        {ctx.portalReady && portalUsers.length > 0 && <a href={null} className={tab === "messages" ? "on" : ""} onClick={() => setTab("messages")} style={{ cursor: "pointer" }}>Messages <span className="count">{ctx.messages.filter((m) => m.clientId === client.id).length}</span></a>}
       </div>
+      {tab === "messages" && <div className="card" style={{ maxWidth: 720 }}><Thread messages={ctx.messages} clientId={client.id} meIsTeam onSent={ctx.refresh} emptyText="No messages with this client yet." /></div>}
 
       {tab === "jobs" && (
         <>
@@ -1124,6 +1277,7 @@ function ClientDetail({ ctx, client }) {
 
       {editing && <ClientModal existing={client} onClose={() => setEditing(false)} onSave={async (c) => { const ok = await ctx.upsertClient(c); if (ok) setEditing(false); }} />}
       {billSel && <InvoiceModal ctx={ctx} clientId={client.id} jobIds={billSel} onClose={() => setBillSel(null)} />}
+      {inviting && <InviteModal ctx={ctx} clientId={client.id} onClose={() => setInviting(false)} />}
       {confirmDel && (
         <Modal onClose={() => setConfirmDel(false)} title="Delete this client?">
           <p className="muted" style={{ margin: 0, fontSize: 14 }}>This also removes all {mine.length} job{mine.length === 1 ? "" : "s"} and {myInv.length} invoice record{myInv.length === 1 ? "" : "s"} on file for them. This can't be undone.</p>
@@ -1410,9 +1564,25 @@ function AccountSettings({ ctx }) {
         <div className="small muted">Access level: <b>{me.role === "admin" ? "Admin" : "Staff"}</b></div>
         <div><button className="btn ghost" onClick={ctx.signOut}><LogOut size={15} /> Sign Out</button></div>
       </div>
-      <div className="card">
-        <div className="card-h"><h2>Change password</h2></div>
-        {pwDone ? <div className="note green">Password changed.</div> : <PasswordForm me={me} onDone={() => setPwDone(true)} />}
+      <div className="stack">
+        <AppearancePicker />
+        {ctx.portalReady && (
+          <div className="card">
+            <div className="card-h"><div><h2>Notifications</h2><div className="sub">In the portal and by email</div></div></div>
+            <label className="row" style={{ gap: 10, cursor: "pointer", flexWrap: "nowrap" }}>
+              <input type="checkbox" className="cb" checked={me.notify_client_activity !== false} onChange={async (e) => {
+                const v = e.target.checked;
+                const { error } = await sb.from("profiles").update({ notify_client_activity: v }).eq("id", me.id);
+                if (!error) setMe({ ...me, notify_client_activity: v });
+              }} />
+              <span>Notify me about client activity<span className="small muted" style={{ display: "block" }}>New sign-ups, job requests, delivery alerts and messages</span></span>
+            </label>
+          </div>
+        )}
+        <div className="card">
+          <div className="card-h"><h2>Change password</h2></div>
+          {pwDone ? <div className="note green">Password changed.</div> : <PasswordForm me={me} onDone={() => setPwDone(true)} />}
+        </div>
       </div>
     </div>
   );
@@ -1427,6 +1597,8 @@ function CompanySettings({ ctx }) {
   }));
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [test, setTest] = useState(null);
   if (!billingReady || !settings) return <div className="note amber">Company settings need the billing database update. See Settings → Data.</div>;
   const set = (k, v) => { setF({ ...f, [k]: v }); setMsg(""); };
   const emails = f.billing_emails.split(",").map((s) => s.trim()).filter(Boolean);
@@ -1454,8 +1626,21 @@ function CompanySettings({ ctx }) {
           <input className="input" value={f.billing_emails} onChange={(e) => set("billing_emails", e.target.value)} placeholder="billing@yourcompany.com" />
         </Field>
         {bad.length > 0 && <div className="note red">These don't look like email addresses: {bad.join(", ")}</div>}
-        <div className="note tint">Emails go out once sending is switched on (a Resend key in Netlify). Until then, completed jobs still show up in Billing, and the job page offers a one-click email instead.</div>
+        <div className="row">
+          <button className="btn ghost sm" disabled={testing} onClick={async () => { setTesting(true); setTest(null); const r = await apiPost("/api/notify", { action: "test" }); setTesting(false); setTest(r); }}><Mail size={14} /> {testing ? "Sending…" : "Send Test Email"}</button>
+        </div>
+        {test && (test.ok ? <div className="note green">Sent to {test.to}. Check your inbox (and spam folder).</div> : <div className="note red">Email isn't working yet: {test.error}</div>)}
+        <div className="small muted">The test goes to your own sign-in email and shows the exact reason if sending fails.</div>
       </div>
+      {ctx.portalReady && (
+        <div className="card stack" style={{ gap: 12 }}>
+          <div className="card-h" style={{ margin: 0 }}><div><h2>Client portal</h2><div className="sub">What customers can see on their orders</div></div></div>
+          <label className="row" style={{ gap: 10, cursor: "pointer", flexWrap: "nowrap" }}>
+            <input type="checkbox" className="cb" checked={!!settings.client_show_costs} onChange={async (e) => { const r = await ctx.saveSettings({ client_show_costs: e.target.checked }); setMsg(r.ok ? "Saved." : "Couldn't save — " + r.error); }} />
+            <span>Show freight and labor costs to clients<span className="small muted" style={{ display: "block" }}>Off by default. Internal notes are never shown.</span></span>
+          </label>
+        </div>
+      )}
       <div className="row"><button className="btn primary" disabled={busy || bad.length > 0} onClick={save}>{busy ? "Saving…" : "Save settings"}</button>{msg && <span className="small muted">{msg}</span>}</div>
     </div>
   );
@@ -1494,6 +1679,9 @@ function DataSettings({ ctx }) {
         <div className="card-h"><div><h2>Database status</h2></div></div>
         {billingReady ? <div className="note green"><ShieldCheck size={14} style={{ verticalAlign: -2 }} /> Billing update installed.</div>
           : <div className="note amber">The billing update hasn't been run yet. In Supabase → SQL Editor, paste <b>supabase/update-billing.sql</b> and click Run.</div>}
+        <div style={{ height: 8 }} />
+        {ctx.portalReady ? <div className="note green"><ShieldCheck size={14} style={{ verticalAlign: -2 }} /> Client portal update installed.</div>
+          : <div className="note amber">The client portal update hasn't been run yet. In Supabase → SQL Editor, paste <b>supabase/update-client-portal.sql</b> and click Run.</div>}
       </div>
       <div className="card">
         <div className="card-h"><div><h2>Bring over the old portal's data</h2><div className="sub">One-time copy from the old shared-code portal</div></div></div>
@@ -1517,7 +1705,7 @@ function Team({ ctx }) {
   const [resetting, setResetting] = useState(null);
   const [handoff, setHandoff] = useState(null);
   const [err, setErr] = useState("");
-  const people = team.filter((p) => p.role !== "client").sort((a, b) => (a.role === b.role ? (a.full_name || a.email).localeCompare(b.full_name || b.email) : a.role === "admin" ? -1 : 1));
+  const people = team.filter((p) => p.role !== "client" && !p.client_id).sort((a, b) => (a.role === b.role ? (a.full_name || a.email).localeCompare(b.full_name || b.email) : a.role === "admin" ? -1 : 1));
   const month = today().slice(0, 7);
   const logged = (id) => jobs.filter((j) => j.createdBy === id && (j.jobDate || "").slice(0, 7) === month).length;
   const setRole = async (p, role) => {
